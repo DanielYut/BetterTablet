@@ -7,16 +7,33 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write # only used by the release step, which runs on version tags
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Self-tests
         run: dotnet run -c Release --project src/BetterTablet.Bench -- test
       - name: Publish
-        run: dotnet publish src/BetterTablet -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:PublishReadyToRun=true -o publish
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $extra += "-p:Version=$($env:GITHUB_REF_NAME.Substring(1))" }
+          dotnet publish src/BetterTablet -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:PublishReadyToRun=true -o publish @extra
       - uses: actions/upload-artifact@v4
         with:
           name: BetterTablet-win-x64
           path: publish
+      # Push a tag such as v1.2.0 to publish a GitHub release with the zipped build.
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $zip = "BetterTablet-$env:TAG-win-x64.zip"
+          Compress-Archive -Path publish/* -DestinationPath $zip
+          gh release create $env:TAG $zip --title "BetterTablet $env:TAG" --generate-notes

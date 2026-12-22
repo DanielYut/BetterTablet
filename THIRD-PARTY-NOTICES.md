@@ -4,7 +4,7 @@ BetterTablet uses the following third-party components.
 
 ## OpenTabletDriver.Configurations and OpenTabletDriver.Plugin
 
-- Version 0.6.7, by the OpenTabletDriver contributors (InfinityGhost, X9VoiD and others)
+- Version 0.6.8.1, by the OpenTabletDriver contributors (InfinityGhost, X9VoiD and others)
 - Source: <https://github.com/OpenTabletDriver/OpenTabletDriver>
 - License: **LGPL-3.0-or-later**. The texts are in [licenses/LGPL-3.0.txt](licenses/LGPL-3.0.txt), and the GPL they build on is in [licenses/GPL-3.0.txt](licenses/GPL-3.0.txt).
 

@@ -58,6 +58,7 @@ static class Tests
     private static void Database()
     {
         var configs = TabletDetector.Configurations;
+        Console.WriteLine($"  板子資料庫：{configs.Count} 款（OpenTabletDriver.Configurations {typeof(OpenTabletDriver.Configurations.Parsers.Wacom.Intuos.IntuosReportParser).Assembly.GetName().Version}）");
         Check($"database has hundreds of tablets ({configs.Count})", configs.Count > 200);
 
         var parserNames = configs.SelectMany(c => c.DigitizerIdentifiers ?? new List<DeviceIdentifier>()).Select(i => i.ReportParser).Distinct().ToList();

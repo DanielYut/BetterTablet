@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>disable</Nullable>
@@ -11,10 +11,10 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyName>BetterTablet</AssemblyName>
     <RootNamespace>BetterTablet</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>BetterTablet</Product>
     <Description>Low-latency tablet driver for osu!</Description>
-    <NoWarn>WFAC010</NoWarn>
+    <NoWarn>WFAC010;WFO0003</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
     <!-- Runtime: profile-guided JIT for the hot paths; background GC so the UI thread's garbage never blocks input threads. -->
@@ -22,14 +22,14 @@
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <!-- Runs on .NET 8 or any newer runtime (e.g. only .NET 10 installed). -->
+    <!-- Runs on .NET 10 or any newer runtime. -->
     <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <!-- OpenTabletDriver's tablet database and report parsers (LGPL-3.0-or-later). -->
-    <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.7" />
+    <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.8.1" />
   </ItemGroup>
 
   <ItemGroup>

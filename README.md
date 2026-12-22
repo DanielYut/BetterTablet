@@ -1,7 +1,7 @@
 # BetterTablet
 
 **osu! 專用的低延遲繪圖板驅動（Windows）**：直接讀板子、自己算游標，不經過 OpenTabletDriver 的常駐程式。
-支援 OpenTabletDriver 資料庫裡的數百款板子，會依**你的板子與你的電腦**自動最佳化。
+支援 OpenTabletDriver 資料庫裡的三百多款板子，會依**你的板子與你的電腦**自動最佳化。
 
 *A low-latency tablet driver for osu! on Windows. It reads the tablet directly and supports the hundreds of tablets in OpenTabletDriver's database. Settings are auto-tuned per tablet and per PC from measurements.*
 
@@ -10,9 +10,10 @@
 ## 特色
 
 **自動偵測板子**
-- 用 OpenTabletDriver 的板子資料庫：數百款 Wacom、Huion、XP-Pen、Gaomon… 插上就認得。
+- 用 OpenTabletDriver 的板子資料庫：三百多款 Wacom、Huion、XP-Pen、Gaomon… 插上就認得。
 - 偵測規則與 OTD 一致：VID/PID、回報長度、裝置字串、介面編號。
 - 板子掉回滑鼠模式時（睡眠喚醒、USB 重置），會自動重新初始化。
+- 偵測到其他板子驅動（OpenTabletDriver、Wacom／XP-Pen／Huion／Gaomon 官方驅動、Hawku TabletDriver）在執行時會警告，避免兩個驅動搶游標。
 
 **每塊板子一份設定，換板子自動切換**
 - 範圍、手感、按鍵都是每塊板子各自一份。
@@ -44,14 +45,15 @@
 - 每筆回報只呼叫一次 `SendInput`（移動加按鍵）。
 - 執行緒優先權：MMCSS「Games」等級、高優先權執行緒、程序高優先順序。
 - 不會有阻塞式 GC（SustainedLowLatency + 背景 GC）。
+- 程式出錯或結束時，會放開所有按住的滑鼠鍵和鍵盤鍵，不會卡鍵。
 
 ---
 
 ## 系統需求
 
 - Windows 10 1803 以上或 Windows 11（x64）
-- [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)，或更新版本（例如只裝 .NET 10 也可以）
-- **不能跟 OpenTabletDriver 或 Wacom 官方驅動同時讀板子**。BetterTablet 偵測到 OTD 在執行時，會提示你一鍵關閉。
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（或更新版本）。沒裝的話，第一次開啟時 Windows 會提示下載。
+- **不能跟其他板子驅動同時讀板子**。偵測到 OpenTabletDriver 會提示你一鍵關閉；Wacom 等官方驅動會在「電腦環境」裡警告。
 
 ## 使用方式
 
@@ -86,7 +88,7 @@
 
 ## 從原始碼建置
 
-需要 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) 或更新版本。
+需要 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 或更新版本。
 
 ```powershell
 # 自我測試：板子資料庫、解析器、濾波器、雜訊量測、自動最佳化、設定檔
