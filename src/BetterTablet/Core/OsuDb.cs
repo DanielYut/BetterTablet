@@ -17,13 +17,13 @@ namespace BetterTablet.Core
             public string Key => $"{Artist} - {Title} [{Difficulty}]";
         }
 
-        /// <summary>No-mod star rating of the map osu!'s window title shows ("Artist - Title [Difficulty]"), or null.</summary>
-        public static float? FindStars(string osuFolder, string map)
+        /// <summary>The map osu!'s window title shows ("Artist - Title [Difficulty]"), or null if osu!.db does not have it (yet).</summary>
+        public static Entry Find(string osuFolder, string map)
         {
             try
             {
                 foreach (var e in Read(Path.Combine(osuFolder, "osu!.db")))
-                    if (e.Key == map) return e.Stars > 0 ? e.Stars : null;
+                    if (e.Key == map) return e;
             }
             catch (Exception ex)
             {
@@ -31,6 +31,67 @@ namespace BetterTablet.Core
             }
             return null;
         }
+
+        /// <summary>
+        /// "Artist - Title [Difficulty] 6.29★" short enough for one line of Discord's status card: without the artist
+        /// if needed, then with the title cut. The difficulty and stars always stay.
+        /// </summary>
+        public static string ShortName(string artist, string title, string difficulty, float? stars, int maxWidth = 44)
+        {
+            string starText = stars is float s && s > 0 ? $" {s:0.00}★" : "";
+            string tail = $" [{difficulty}]" + starText;
+            string full = string.IsNullOrEmpty(artist) ? title + tail : $"{artist} - {title}{tail}";
+            if (Width(full) <= maxWidth) return full;
+            if (Width(title + tail) <= maxWidth) return title + tail;
+            // A long difficulty name gets at most half the line, so some of the title always shows.
+            if (Width(tail) > maxWidth / 2)
+                tail = $" [{Cut(difficulty, maxWidth / 2 - Width(starText) - 3)}]" + starText;
+            return Cut(title, maxWidth - Width(tail)) + tail;
+        }
+
+        /// <summary><paramref name="s"/> itself if it fits in <paramref name="maxWidth"/>, else as much as fits plus "…".</summary>
+        private static string Cut(string s, int maxWidth)
+        {
+            if (Width(s) <= maxWidth) return s;
+            maxWidth -= 1; // the "…"
+            var cut = new StringBuilder();
+            int w = 0;
+            foreach (char c in s)
+            {
+                int cw = Wide(c) ? 2 : 1;
+                if (w + cw > maxWidth) break;
+                cut.Append(c);
+                w += cw;
+            }
+            return cut.ToString().TrimEnd() + "…";
+        }
+
+        /// <summary>Splits osu!'s "Artist - Title [Difficulty]" when the map is not in osu!.db.</summary>
+        public static (string Artist, string Title, string Difficulty) Split(string map)
+        {
+            string difficulty = "";
+            int open = map.LastIndexOf(" [", StringComparison.Ordinal);
+            if (open > 0 && map.EndsWith("]"))
+            {
+                difficulty = map[(open + 2)..^1];
+                map = map[..open];
+            }
+            int dash = map.IndexOf(" - ", StringComparison.Ordinal);
+            return dash > 0 ? (map[..dash], map[(dash + 3)..], difficulty) : ("", map, difficulty);
+        }
+
+        private static int Width(string s)
+        {
+            int w = 0;
+            foreach (char c in s) w += Wide(c) ? 2 : 1;
+            return w;
+        }
+
+        /// <summary>CJK, kana, hangul and full-width forms take about two Latin letters of width.</summary>
+        private static bool Wide(char c) =>
+            c >= 0x1100 && (c <= 0x115F || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) ||
+                            (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) ||
+                            (c >= 0xFFE0 && c <= 0xFFE6));
 
         /// <summary>Every beatmap in osu!.db, streamed (the file is opened shared: osu! may be running).</summary>
         public static IEnumerable<Entry> Read(string path)

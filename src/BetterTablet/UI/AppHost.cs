@@ -135,7 +135,7 @@ namespace BetterTablet.UI
         // ---------------- Discord ----------------
         private int _discordTick;
         private string _song;
-        private float? _stars;
+        private string _songLine;
 
         /// <summary>The tablet, plus the map being played in osu! (checked every 2 s, only while the status is on).</summary>
         private void UpdateDiscord()
@@ -154,24 +154,31 @@ namespace BetterTablet.UI
                 if (song != _song)
                 {
                     _song = song;
-                    _stars = null;
-                    if (song != null) LookUpStars(song);
+                    _songLine = null;
+                    if (song != null) LookUpSong(song);
                 }
             }
             // Tablet on the first line, the map (if one is being played) under it.
-            _discord.Update(true, tablet.Name, _song == null ? null : _stars is float s ? $"{_song} {s:0.00}★" : _song);
+            _discord.Update(true, tablet.Name, _song == null ? null : _songLine ?? Shorten(_song, null));
+        }
+
+        private static string Shorten(string song, OsuDb.Entry e)
+        {
+            if (e != null) return OsuDb.ShortName(e.Artist, e.Title, e.Difficulty, e.Stars);
+            var (artist, title, difficulty) = OsuDb.Split(song);
+            return OsuDb.ShortName(artist, title, difficulty, null);
         }
 
         /// <summary>The map's star rating from osu!.db, off the UI thread (a few ms).</summary>
-        private void LookUpStars(string song)
+        private void LookUpSong(string song)
         {
             var exe = File.Exists(Vm.S.OsuPath) ? Vm.S.OsuPath : AppSettings.DefaultOsuPath();
             if (string.IsNullOrEmpty(exe)) return;
             var folder = Path.GetDirectoryName(exe);
             System.Threading.Tasks.Task.Run(() =>
             {
-                var stars = OsuDb.FindStars(folder, song);
-                _dispatcher.BeginInvoke(() => { if (_song == song) _stars = stars; });
+                var line = Shorten(song, OsuDb.Find(folder, song));
+                _dispatcher.BeginInvoke(() => { if (_song == song) _songLine = line; });
             });
         }
 

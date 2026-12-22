@@ -48,6 +48,13 @@ if (args.Length > 0 && args[0] == "osudb")
     foreach (var e in all.Take(4).Concat(all.TakeLast(3)))
         Console.WriteLine($"  {e.Key}  mode {e.Mode}  {e.Stars:0.00}★");
     Console.WriteLine($"  星數合理（0–15）：{all.Count(e => e.Stars > 0 && e.Stars < 15)}/{all.Count}");
+    foreach (var e in all.Take(3).Concat(all.TakeLast(2)))
+        Console.WriteLine("  → " + OsuDb.ShortName(e.Artist, e.Title, e.Difficulty, e.Stars));
+    foreach (var t in new[] { "Our Stolen Theory - United (L.A.O.S Remix) [Infinity]", "ZUTOMAYO - Byoushin wo Kamu (Long Version) [Extra Extra Extra Long Difficulty Name]", "ずっと真夜中でいいのに。 - 秒針を噛む [Insane]" })
+    {
+        var (a, ti, d) = OsuDb.Split(t);
+        Console.WriteLine("  → " + OsuDb.ShortName(a, ti, d, 6.29f));
+    }
     return 0;
 }
 
