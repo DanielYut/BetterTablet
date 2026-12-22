@@ -130,6 +130,10 @@ dotnet publish src/BetterTablet -c Release -r win-x64 --self-contained false -p:
 | `src/BetterTablet/UI/` | WPF 設定視窗（需要時才建立，關閉後整個釋放） |
 | `src/BetterTablet.Bench/` | 自我測試與模擬 |
 
+## 授權
+
+BetterTablet 本身以 [MIT 授權](LICENSE)釋出：可以自由使用、修改與轉發，只要保留著作權與授權聲明。
+
 ## 第三方元件
 
 板子資料庫與回報解析器來自 [OpenTabletDriver](https://github.com/OpenTabletDriver/OpenTabletDriver)（LGPL-3.0-or-later）。它以獨立、可替換的 DLL 隨附，詳見 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
