@@ -86,7 +86,6 @@ namespace BetterTablet.UI
         public TabletInfo Tablet { get; private set; }
 
         public string TabletName => Tablet?.Name ?? (S.LastTablet != null ? S.LastTablet + "（未連線）" : "尚未偵測到板子");
-        public string HeaderSubtitle => "osu! 專用低延遲繪圖板驅動 · " + TabletName;
         public double TabletWidthMm => Tablet?.WidthMm ?? (S.ActiveProfile?.WidthMm > 0 ? S.ActiveProfile.WidthMm : 152);
         public double TabletHeightMm => Tablet?.HeightMm ?? (S.ActiveProfile?.HeightMm > 0 ? S.ActiveProfile.HeightMm : 95);
 
@@ -102,9 +101,8 @@ namespace BetterTablet.UI
                 if (switching || created) _sessionTuned = false;
                 if (created)
                 {
-                    S.Filter.CopyFrom(Recommendation());
-                    S.Filter.AutoTuned = true;
-                    Toast?.Invoke($"偵測到新板子 {info.Name}：已建立專屬設定並自動最佳化");
+                    Follow("balanced", Target("balanced"));
+                    Toast?.Invoke($"偵測到新板子 {info.Name}：已建立專屬設定並自動調整");
                 }
                 else if (switching)
                 {
@@ -116,7 +114,6 @@ namespace BetterTablet.UI
             else
             {
                 Notify(nameof(TabletName));
-                Notify(nameof(HeaderSubtitle));
             }
             RefreshTuneInfo();
         }
@@ -132,11 +129,29 @@ namespace BetterTablet.UI
         }
 
         // =====================================================================================
-        //  Auto-tuning
+        //  Feel presets (each computed for this tablet and kept tuned to its measurements)
         // =====================================================================================
-        public string TuneStatus => S.Filter.AutoTuned
-            ? "✓ 自動最佳化中：依這塊板子的實測數據與目前範圍調整"
-            : "手動設定中：按「套用建議值」可改回自動最佳化";
+        /// <summary>The preset the filter follows, or null once it was tuned by hand.</summary>
+        public string ActivePreset => S.Filter.AutoTuned ? (S.Filter.Preset ?? "balanced") : null;
+        public bool IsRaw => ActivePreset == "raw";
+        public bool IsStable => ActivePreset == "stable";
+        public bool IsBalanced => ActivePreset == "balanced";
+        public bool IsFast => ActivePreset == "fast";
+        public string PresetHint => ActivePreset switch
+        {
+            "raw" => "不做任何處理：游標完全照板子的回報移動",
+            "stable" => "防抖較強、預測較輕：游標最穩，適合精準型的圖",
+            "balanced" => "推薦：依這塊板子的實測自動調整，跟手又不抖",
+            "fast" => "預測較強：最跟手，急停時會稍微衝過頭",
+            _ => "自訂：已在進階設定手動調整，點上面任一個可改回自動",
+        };
+
+        private void NotifyPreset()
+        {
+            Notify(nameof(ActivePreset)); Notify(nameof(IsRaw)); Notify(nameof(IsStable));
+            Notify(nameof(IsBalanced)); Notify(nameof(IsFast)); Notify(nameof(PresetHint));
+        }
+
         public string TuneTablet { get; private set; } = "—";
         public string TuneRate { get; private set; } = "—";
         public string TuneNoise { get; private set; } = "—";
@@ -155,26 +170,28 @@ namespace BetterTablet.UI
             return new AutoTune.Input(period, noise, PxPerMm, Native.HighResTimerSupported);
         }
 
-        private AutoTune.Input _recInput;
-        private FilterSettings _rec;
+        private readonly Dictionary<string, (AutoTune.Input In, FilterSettings Out)> _targets = new();
 
-        /// <summary>The recommendation for the current inputs (cached: each one runs a few small filter simulations).</summary>
-        private FilterSettings Recommendation()
+        /// <summary>What a preset gives for the current measurements (cached: each one runs a few small filter simulations).</summary>
+        private FilterSettings Target(string preset)
         {
             var x = CurrentTuneInput();
             x = new AutoTune.Input(Math.Round(x.PeriodMs, 2), Math.Round(x.NoiseMm, 4), Math.Round(x.PxPerMm, 1), x.HighResTimer);
-            if (_rec == null || x != _recInput)
-            {
-                _recInput = x;
-                _rec = AutoTune.Recommend(x);
-            }
-            return _rec;
+            if (!_targets.TryGetValue(preset, out var c) || c.In != x)
+                _targets[preset] = c = (x, AutoTune.Preset(preset, x));
+            return c.Out;
         }
 
-        public void ApplyRecommended()
+        private void Follow(string preset, FilterSettings values)
         {
-            S.Filter.CopyFrom(Recommendation());
+            S.Filter.CopyFrom(values);
             S.Filter.AutoTuned = true;
+            S.Filter.Preset = preset;
+        }
+
+        public void ApplyPreset(string name)
+        {
+            Follow(name, Target(name));
             RefreshAll();
             RefreshTuneInfo();
         }
@@ -183,12 +200,11 @@ namespace BetterTablet.UI
         private void Retune()
         {
             _retunePending = false;
-            if (!S.Filter.AutoTuned || S.ActiveProfile == null) return;
-            var rec = Recommendation();
-            if (AutoTune.Differs(rec, S.Filter))
+            if (ActivePreset is not { } preset || S.ActiveProfile == null) return;
+            var target = Target(preset);
+            if (AutoTune.Differs(target, S.Filter))
             {
-                S.Filter.CopyFrom(rec);
-                S.Filter.AutoTuned = true;
+                Follow(preset, target);
                 RefreshAll();
             }
             RefreshTuneInfo();
@@ -206,16 +222,15 @@ namespace BetterTablet.UI
 
                 // Once per session, as soon as both are known: tune to the real numbers. Never again mid-session,
                 // so the feel does not drift while playing.
-                if (!_sessionTuned && S.Filter.AutoTuned && m.PeriodReady && p.MeasuredNoiseMm > 0)
+                if (!_sessionTuned && ActivePreset is { } preset && m.PeriodReady && p.MeasuredNoiseMm > 0)
                 {
                     _sessionTuned = true;
-                    var rec = Recommendation();
-                    if (AutoTune.Differs(rec, S.Filter))
+                    var target = Target(preset);
+                    if (AutoTune.Differs(target, S.Filter))
                     {
-                        S.Filter.CopyFrom(rec);
-                        S.Filter.AutoTuned = true;
+                        Follow(preset, target);
                         RefreshAll();
-                        Toast?.Invoke($"已依實測自動最佳化：{1000 / m.PeriodMs:0} Hz、雜訊 {p.MeasuredNoiseMm * 1000:0.#} µm");
+                        Toast?.Invoke("已依這塊板子的實測自動調整手感");
                     }
                 }
             }
@@ -244,11 +259,11 @@ namespace BetterTablet.UI
             SetInfo(nameof(TuneScale), $"板子 1 mm = 螢幕 {px:0.#} px", v => TuneScale = v, TuneScale);
 
             _tuneInfoDirty = false;
-            var rec = Recommendation();
-            SetInfo(nameof(TuneRecommend),
-                $"預測 {rec.PredictionMs:0.0} ms · 上限 {rec.PredictionMaxMm:0.0} mm · 平滑 {rec.MinCutoff:0.#} Hz · β {rec.Beta:0.#} · 輸出 {rec.UpsampleHz:0} Hz",
+            var rec = Target(ActivePreset ?? "balanced");
+            SetInfo(nameof(TuneRecommend), rec.Stabilizer || rec.PredictionMs > 0
+                ? $"預測 {rec.PredictionMs:0.0} ms · 上限 {rec.PredictionMaxMm:0.0} mm · 平滑 {rec.MinCutoff:0.#} Hz · β {rec.Beta:0.#} · 輸出 {rec.UpsampleHz:0} Hz"
+                : "全部關閉（原始）",
                 v => TuneRecommend = v, TuneRecommend);
-            Notify(nameof(TuneStatus));
         }
 
         private void SetInfo(string name, string value, Action<string> set, string current)
@@ -430,7 +445,8 @@ namespace BetterTablet.UI
         {
             S.Filter.AutoTuned = false;
             Changed(name);
-            Notify(nameof(TuneStatus));
+            NotifyPreset();
+            _tuneInfoDirty = true;
         }
 
         public bool Upsample { get => S.Filter.Upsample; set { if (value == S.Filter.Upsample) return; S.Filter.Upsample = value; FilterEdited(); } }
@@ -442,16 +458,6 @@ namespace BetterTablet.UI
         public bool Stabilizer { get => S.Filter.Stabilizer; set { if (value == S.Filter.Stabilizer) return; S.Filter.Stabilizer = value; FilterEdited(); } }
         public double MinCutoff { get => R(S.Filter.MinCutoff, 1); set { var v = Math.Round(Math.Clamp(value, 0.5, 60), 1); if (v == S.Filter.MinCutoff) return; S.Filter.MinCutoff = v; FilterEdited(); } }
         public double Beta { get => R(S.Filter.Beta, 1); set { var v = Math.Round(Math.Clamp(value, 0, 50), 1); if (v == S.Filter.Beta) return; S.Filter.Beta = v; FilterEdited(); } }
-
-        /// <summary>Presets are computed for this tablet and setup (not fixed numbers).</summary>
-        public void ApplyPreset(string name)
-        {
-            var f = AutoTune.Preset(name, CurrentTuneInput());
-            f.AutoTuned = name == "balanced";
-            S.Filter.CopyFrom(f);
-            RefreshAll();
-            RefreshTuneInfo();
-        }
 
         // =====================================================================================
         //  Bindings
@@ -499,61 +505,53 @@ namespace BetterTablet.UI
             return true;
         }
 
-        public void RefreshPcChecks(IList<MonitorInfo> monitors)
+        public void RefreshPcChecks()
         {
             var list = new List<CheckItem>();
             if (_conflicts.Count > 0)
                 list.Add(new CheckItem
                 {
-                    Label = "其他板子驅動正在執行",
-                    Value = string.Join("、", _conflicts) + "：兩個驅動會搶游標、點擊重複。請在它的設定裡停用，或從「服務」停止它",
+                    Label = string.Join("、", _conflicts) + " 正在執行",
+                    Value = "兩個驅動會搶游標、點擊重複：請在它的設定裡停用，或從「服務」停止它",
                     Level = CheckLevel.Bad,
                 });
-            var cpu = Native.Cpu;
-            list.Add(new CheckItem
-            {
-                Label = cpu.Hybrid ? "混合架構 CPU：輸入執行緒優先跑在效能核心（P 核）" : "CPU",
-                Value = (cpu.Name ?? "未知處理器") + (cpu.Hybrid ? $"（{cpu.PerformanceCores} 個 P 核 + {cpu.EfficiencyCores} 個 E 核）" : ""),
-                Level = CheckLevel.Ok,
-            });
-            bool hr = Native.HighResTimerSupported;
-            list.Add(new CheckItem
-            {
-                Label = "高精度計時器（升頻輸出的時序）",
-                Value = hr ? "可用：每一筆輸出準時到 0.5 ms 內" : "不可用（Windows 太舊）：改用 1 ms 計時器，建議輸出 500 Hz",
-                Level = hr ? CheckLevel.Ok : CheckLevel.Warn,
-            });
+            if (!Native.HighResTimerSupported)
+                list.Add(new CheckItem
+                {
+                    Label = "高精度計時器不可用",
+                    Value = "Windows 版本太舊：改用 1 ms 計時器，建議輸出 500 Hz",
+                    Level = CheckLevel.Warn,
+                });
             var battery = Native.OnBattery();
             if (battery != null)
-                list.Add(new CheckItem
-                {
-                    Label = "電源",
-                    Value = battery == true ? "使用電池中：CPU 會降頻、延遲變高，打歌建議插電" : "已插電",
-                    Level = battery == true ? CheckLevel.Warn : CheckLevel.Ok,
-                });
+                list.Add(battery == true
+                    ? new CheckItem { Label = "使用電池中", Value = "CPU 會降頻、延遲變高，打歌建議插電", Level = CheckLevel.Warn }
+                    : new CheckItem { Label = "已插電", Level = CheckLevel.Ok });
             var mode = Native.PowerMode();
             if (mode != null)
-                list.Add(new CheckItem
-                {
-                    Label = "Windows 電源模式",
-                    Value = mode.Value.Best ? "最佳效能" : $"{mode.Value.Name}：建議到 設定 › 系統 › 電源 改成「最佳效能」",
-                    Level = mode.Value.Best ? CheckLevel.Ok : CheckLevel.Warn,
-                });
-            var mapped = monitors.FirstOrDefault(S.Display.SameRect)
-                      ?? monitors.FirstOrDefault(m => string.Equals(m.Device, S.Display.Monitor, StringComparison.OrdinalIgnoreCase));
-            if (mapped != null)
-                list.Add(new CheckItem
-                {
-                    Label = "對應的螢幕",
-                    Value = $"螢幕 {mapped.Index}{(mapped.Primary ? "（主）" : "")} · {mapped.Width}×{mapped.Height}" + (mapped.RefreshHz > 1 ? $" · {mapped.RefreshHz} Hz" : ""),
-                    Level = CheckLevel.Ok,
-                });
+                list.Add(mode.Value.Best
+                    ? new CheckItem { Label = "電源模式：最佳效能", Level = CheckLevel.Ok }
+                    : new CheckItem { Label = $"電源模式：{mode.Value.Name}", Value = "建議到 設定 › 系統 › 電源 改成「最佳效能」", Level = CheckLevel.Warn });
 
             string key = string.Join("\n", list.Select(c => c.Icon + c.Label + c.Value));
             if (key == _pcKey) return;
             _pcKey = key;
             PcChecks = list;
             Notify(nameof(PcChecks));
+            RebuildIssues();
+        }
+
+        /// <summary>Only what breaks the cursor or clicks (red items); suggestions stay in 進階設定.</summary>
+        public List<CheckItem> Issues { get; private set; } = new();
+        public bool HasIssues => Issues.Count > 0;
+
+        private void RebuildIssues()
+        {
+            Issues = PcChecks.Where(c => c.Level == CheckLevel.Bad)
+                .Concat(OsuChecks.Where(c => c.Level == CheckLevel.Bad)
+                                 .Select(c => new CheckItem { Label = "osu!：" + c.Label, Value = c.Value, Level = c.Level }))
+                .ToList();
+            Notify(nameof(Issues)); Notify(nameof(HasIssues));
         }
 
         // =====================================================================================
@@ -578,7 +576,7 @@ namespace BetterTablet.UI
                 try
                 {
                     list = OsuConfig.Check(cfg, S.Display, monitors);
-                    note = list.All(c => c.Level == CheckLevel.Ok) ? "全部設定正確" : "紅色 = 會讓範圍或手感出錯；橘色 = 建議";
+                    note = "";
                 }
                 catch (Exception e)
                 {
@@ -591,8 +589,11 @@ namespace BetterTablet.UI
             _osuKey = key;
             OsuChecks = list;
             OsuCheckNote = note;
-            Notify(nameof(OsuChecks)); Notify(nameof(OsuCheckNote)); Notify(nameof(OsuNeedsFix));
+            Notify(nameof(OsuChecks)); Notify(nameof(OsuCheckNote)); Notify(nameof(OsuNeedsFix)); Notify(nameof(HasOsuNote));
+            RebuildIssues();
         }
+
+        public bool HasOsuNote => !string.IsNullOrEmpty(OsuCheckNote);
 
         /// <summary>Fix the red items: map the tablet to osu!'s monitor (any time) and patch the cfg (only while osu! is closed).</summary>
         public string FixOsu(IList<MonitorInfo> monitors)

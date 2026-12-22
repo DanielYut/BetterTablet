@@ -27,5 +27,23 @@ namespace BetterTablet.Core
                 // logging must never take the driver down
             }
         }
+
+        /// <summary>One line with where the memory goes (managed heap vs. the rest), for diagnosing memory reports.</summary>
+        public static void Memory(string when)
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.GetCurrentProcess();
+                var gc = GC.GetGCMemoryInfo();
+                const double MB = 1024 * 1024;
+                Write($"記憶體（{when}）：私有 {p.PrivateMemorySize64 / MB:0.0} MB · 工作集 {p.WorkingSet64 / MB:0.0} MB · " +
+                      $"GC 堆積 {gc.HeapSizeBytes / MB:0.0} MB（已提交 {gc.TotalCommittedBytes / MB:0.0} MB）· " +
+                      $"GC {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)} 次，暫停合計 {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms");
+            }
+            catch
+            {
+                // diagnostics only
+            }
+        }
     }
 }

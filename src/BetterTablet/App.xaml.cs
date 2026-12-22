@@ -11,18 +11,33 @@ namespace BetterTablet
     public partial class App : Application
     {
         private Mutex _singleInstance;
+        private EventWaitHandle _showSignal;
+        private UI.AppHost _host;
 
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
 
+            // Restarted as a fresh tray process (after the settings window closed): wait for the old one to let go first.
+            int after = Array.FindIndex(e.Args, a => a.Equals("--after", StringComparison.OrdinalIgnoreCase));
+            if (after >= 0 && after + 1 < e.Args.Length && int.TryParse(e.Args[after + 1], out int previous))
+            {
+                try { using var old = Process.GetProcessById(previous); old.WaitForExit(10000); }
+                catch (ArgumentException) { /* already gone */ }
+            }
+
             _singleInstance = new Mutex(true, "BetterTablet.SingleInstance", out bool first);
+            _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "BetterTablet.ShowWindow");
             if (!first)
             {
-                MessageBox.Show("BetterTablet 已經在執行了（看看右下角的系統匣）。", "BetterTablet", MessageBoxButton.OK, MessageBoxImage.Information);
+                _showSignal.Set(); // the running copy opens its window
                 Shutdown();
                 return;
             }
+
+            // Draw the settings window on the CPU: the GPU path makes the display driver allocate tens of MB that Windows
+            // keeps for the life of the process, and this small UI does not need it.
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
 
             // No blocking full GCs while running: the input threads must never be paused for a collection.
             GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
@@ -48,14 +63,17 @@ namespace BetterTablet
                       (cpu.Hybrid ? $"混合架構 {cpu.PerformanceCores}P+{cpu.EfficiencyCores}E" : $"{cpu.PerformanceCores} 核") +
                       $" · 高精度計時器 {(Native.HighResTimerSupported ? "可用" : "不可用")}");
 
-            var window = new UI.MainWindow();
             bool minimized = Array.Exists(e.Args, a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-            if (!minimized) window.Show();
+            _host = new UI.AppHost(showWindow: !minimized, recycled: after >= 0);
+
+            // Starting BetterTablet again while it runs (e.g. from the Start menu) just brings its window up.
+            ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(_host.ShowWindow), null, -1, false);
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
             _singleInstance?.Dispose();
+            _showSignal?.Dispose();
             base.OnExit(e);
         }
 

@@ -51,6 +51,8 @@ namespace BetterTablet.Core
         public double Beta { get; set; } = 5;
         /// <summary>Values come from <see cref="AutoTune"/> and keep adapting; false once the user tunes by hand.</summary>
         public bool AutoTuned { get; set; }
+        /// <summary>Which auto-tuned feel: raw, stable, balanced or fast (null = balanced, as in older settings files).</summary>
+        public string Preset { get; set; }
 
         public void ApplyTo(LowLatencyCore core)
         {
@@ -68,7 +70,7 @@ namespace BetterTablet.Core
         {
             Upsample = o.Upsample; UpsampleHz = o.UpsampleHz; PredictionMs = o.PredictionMs; PredictionMaxMm = o.PredictionMaxMm;
             PredictionResponse = o.PredictionResponse; DynamicPrediction = o.DynamicPrediction; Stabilizer = o.Stabilizer;
-            MinCutoff = o.MinCutoff; Beta = o.Beta; AutoTuned = o.AutoTuned;
+            MinCutoff = o.MinCutoff; Beta = o.Beta; AutoTuned = o.AutoTuned; Preset = o.Preset;
         }
     }
 
@@ -135,6 +137,8 @@ namespace BetterTablet.Core
         public bool HighPriority { get; set; } = true;
         public bool MinimizeToTray { get; set; } = true;
         public bool LaunchOsuOnStart { get; set; }
+        /// <summary>The "still running in the tray" balloon was shown once already.</summary>
+        public bool TrayHintShown { get; set; }
         public string OsuPath { get; set; } = "";
 
         /// <summary>Tablet profiles by tablet name, and the one in use.</summary>

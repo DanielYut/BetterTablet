@@ -69,15 +69,12 @@ namespace BetterTablet.UI
                 var r = ToScreen(m.Left, m.Top, m.Width, m.Height);
                 r.Inflate(-1.5, -1.5);
                 dc.DrawRoundedRectangle(m == _hover ? MonHover : MonFill, MonPen, r, 4, 4);
-                // Name, resolution and refresh rate on separate lines so narrow (portrait) monitors fit too.
-                var t1 = new FormattedText($"{m.Index}{(m.Primary ? " 主螢幕" : "")}", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Bold, 13, Text, dip);
-                var t2 = new FormattedText($"{m.Width}×{m.Height}", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Regular, 11, Sub, dip);
-                var t3 = m.RefreshHz > 1 ? new FormattedText($"{m.RefreshHz} Hz", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Regular, 11, Sub, dip) : null;
-                double total = t1.Height + t2.Height + (t3?.Height ?? 0);
-                double y = r.Top + (r.Height - total) / 2;
+                // Number and refresh rate on two short lines so narrow (portrait) monitors fit too.
+                var t1 = new FormattedText($"{m.Index}{(m.Primary ? " 主" : "")}", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Bold, 13, Text, dip);
+                var t2 = m.RefreshHz > 1 ? new FormattedText($"{m.RefreshHz} Hz", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Regular, 11, Sub, dip) : null;
+                double y = r.Top + (r.Height - t1.Height - (t2?.Height ?? 0)) / 2;
                 dc.DrawText(t1, new Point(r.Left + (r.Width - t1.Width) / 2, y)); y += t1.Height;
-                dc.DrawText(t2, new Point(r.Left + (r.Width - t2.Width) / 2, y)); y += t2.Height;
-                if (t3 != null) dc.DrawText(t3, new Point(r.Left + (r.Width - t3.Width) / 2, y));
+                if (t2 != null) dc.DrawText(t2, new Point(r.Left + (r.Width - t2.Width) / 2, y));
             }
 
             if (Vm != null)

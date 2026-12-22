@@ -62,6 +62,10 @@ namespace BetterTablet.Core
         public volatile EngineStatus Status = EngineStatus.Searching;
         public volatile string StatusText = "正在尋找板子…";
         public volatile bool PenInRange;
+        private long _penSeenTicks;
+
+        /// <summary>Milliseconds since the pen was last over the tablet (large if never).</summary>
+        public double MsSincePen => PenInRange ? 0 : (Stopwatch.GetTimestamp() - Interlocked.Read(ref _penSeenTicks)) * MsPerTick;
         public volatile bool TipDown;
         public volatile float PressureFraction;
         public double PenMmX, PenMmY, OutMmX, OutMmY;
@@ -344,7 +348,7 @@ namespace BetterTablet.Core
             _reinitAttempts = 0;
             Tablet = info;
             Status = EngineStatus.Connected;
-            StatusText = "已連線：" + info.Name + (dev.SmallQueue ? "（低延遲佇列）" : "");
+            StatusText = "已連線：" + info.Name;
             Log.Write($"已連線 {info.Name}（{info.Parser}），輸入佇列{(dev.SmallQueue ? " 2" : "無法縮小")}");
             TabletChanged?.Invoke(info);
             return true;
@@ -379,7 +383,7 @@ namespace BetterTablet.Core
                 if (!r.InRange || r.Eraser)
                 {
                     _noise.Break();
-                    if (_inRange) { ReleaseAll(); Flush(); _core.Reset(); }
+                    if (_inRange) { ReleaseAll(); Flush(); _core.Reset(); Interlocked.Exchange(ref _penSeenTicks, Stopwatch.GetTimestamp()); }
                     _inRange = false;
                     PenInRange = false;
                     UpdateWakeLocked();

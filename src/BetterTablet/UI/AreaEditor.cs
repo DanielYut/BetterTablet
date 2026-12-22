@@ -8,11 +8,26 @@ using BetterTablet.Core;
 
 namespace BetterTablet.UI
 {
-    /// <summary>Draws the whole tablet, the active area (drag to move, drag the corner to resize) and the live pen.</summary>
+    /// <summary>
+    /// Draws the whole tablet, the active area (drag to move, drag the corner to resize) and the live pen. The pen and its
+    /// trail live on their own layer: per frame only that layer is redrawn, so WPF re-renders just the small region the
+    /// trail covers instead of the whole tablet (a big saving with the CPU renderer).
+    /// </summary>
     public sealed class AreaEditor : FrameworkElement
     {
         public MainViewModel Vm { get; set; }
         public Engine Engine { get; set; }
+
+        private readonly DrawingVisual _penLayer = new();
+        private bool _penDrawn, _penWasInRange;
+
+        public AreaEditor()
+        {
+            AddVisualChild(_penLayer);
+        }
+
+        protected override int VisualChildrenCount => 1;
+        protected override Visual GetVisualChild(int index) => _penLayer;
 
         private static readonly Brush TabletFill = Frozen(new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x33)));
         private static readonly Pen TabletPen = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x4C))), 1));
@@ -61,21 +76,44 @@ namespace BetterTablet.UI
         private Point ToScreen(double mx, double my) { var (k, ox, oy) = Fit(); return new Point(ox + mx * k, oy + my * k); }
         private Point ToMm(Point p) { var (k, ox, oy) = Fit(); return new Point((p.X - ox) / k, (p.Y - oy) / k); }
 
-        /// <summary>Called once per frame by the window: sample the pen for the trail and redraw (only if anything moves).</summary>
+        /// <summary>Called once per frame by the window: sample the pen for the trail and redraw the pen layer if anything moves.</summary>
         public void Tick()
         {
-            if (Engine != null && Engine.PenInRange)
+            bool pen = Engine != null && Engine.PenInRange;
+            if (pen != _penWasInRange)
+            {
+                _penWasInRange = pen;
+                if (IsMouseOver) InvalidateVisual(); // the how-to hint hides while the pen is in use
+            }
+            if (pen)
             {
                 _trail[_trailHead] = new Point(Engine.PenMmX, Engine.PenMmY);
                 _trailHead = (_trailHead + 1) % TrailLen;
                 _trailCount = Math.Min(_trailCount + 1, TrailLen);
-                InvalidateVisual();
             }
-            else if (_trailCount > 0)
+            else if (_trailCount > 0) _trailCount--;
+            else if (!_penDrawn) return; // layer already empty
+            DrawPenLayer(pen);
+        }
+
+        private void DrawPenLayer(bool pen)
+        {
+            using var dc = _penLayer.RenderOpen();
+            _penDrawn = false;
+            if (Vm == null) return;
+            // Pen trail + raw (blue) and output (pink) positions
+            for (int i = 1; i < _trailCount; i++)
             {
-                _trailCount--;
-                InvalidateVisual();
+                var p0 = _trail[(_trailHead - i + TrailLen) % TrailLen];
+                var p1 = _trail[(_trailHead - i - 1 + TrailLen) % TrailLen];
+                dc.DrawLine(TrailPens[i * FadeSteps / _trailCount], ToScreen(p0.X, p0.Y), ToScreen(p1.X, p1.Y));
             }
+            if (pen)
+            {
+                dc.DrawEllipse(Blue, null, ToScreen(Engine.PenMmX, Engine.PenMmY), 4, 4);
+                dc.DrawEllipse(null, OutputPen, ToScreen(Engine.OutMmX, Engine.OutMmY), 6, 6);
+            }
+            _penDrawn = pen || _trailCount > 1;
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -104,25 +142,15 @@ namespace BetterTablet.UI
             dc.DrawText(label, new Point(c.X - label.Width / 2, areaRect.Top + 6));
             if (rotated) dc.Pop();
 
-            // Pen trail + raw (blue) and output (pink) positions
-            for (int i = 1; i < _trailCount; i++)
+            if (IsMouseOver && !_penWasInRange) // how-to only while the mouse is over the editor
             {
-                var p0 = _trail[(_trailHead - i + TrailLen) % TrailLen];
-                var p1 = _trail[(_trailHead - i - 1 + TrailLen) % TrailLen];
-                dc.DrawLine(TrailPens[i * FadeSteps / _trailCount], ToScreen(p0.X, p0.Y), ToScreen(p1.X, p1.Y));
+                var hint = Label(ref _hintText, ref _hintLabel, "拖曳粉色框移動，拖右下角縮放", 11, Sub);
+                dc.DrawText(hint, new Point(ox + 6, oy + th * k - hint.Height - 4));
             }
-            bool pen = Engine != null && Engine.PenInRange;
-            if (pen)
-            {
-                dc.DrawEllipse(Blue, null, ToScreen(Engine.PenMmX, Engine.PenMmY), 4, 4);
-                dc.DrawEllipse(null, OutputPen, ToScreen(Engine.OutMmX, Engine.OutMmY), 6, 6);
-            }
-
-            var hint = Label(ref _hintText, ref _hintLabel, pen
-                ? $"筆 {Engine.PenMmX:0.0}, {Engine.PenMmY:0.0} mm"
-                : "拖曳粉色框移動，拖右下角縮放", 11, Sub);
-            dc.DrawText(hint, new Point(ox + 6, oy + th * k - hint.Height - 4));
         }
+
+        protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); InvalidateVisual(); }
+        protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); InvalidateVisual(); }
 
         /// <summary>Re-create text only when it (or the DPI) changes.</summary>
         private FormattedText Label(ref string cachedText, ref FormattedText cached, string s, double size, Brush brush)

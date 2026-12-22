@@ -2,13 +2,19 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:BetterTablet.UI"
-        Title="BetterTablet" Width="1240" Height="900" MinWidth="1000" MinHeight="660"
+        Title="BetterTablet" Width="1080" Height="700" MinWidth="940" MinHeight="620"
         Background="{StaticResource Bg}" FontFamily="Segoe UI, Microsoft JhengHei UI"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <ui:ActionIsKeyConverter x:Key="IsKey"/>
+        <BooleanToVisibilityConverter x:Key="BoolVis"/>
+
+        <Style x:Key="Box" TargetType="Border" BasedOn="{StaticResource CardBorder}">
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
         <Style x:Key="Field" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-            <Setter Property="Width" Value="74"/>
+            <Setter Property="Width" Value="66"/>
             <Setter Property="Height" Value="28"/>
             <Setter Property="TextAlignment" Value="Right"/>
         </Style>
@@ -21,7 +27,7 @@
         <Style x:Key="InfoLabel" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource Sub}"/>
             <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Margin" Value="0,2,8,2"/>
+            <Setter Property="Margin" Value="0,2,10,2"/>
         </Style>
         <Style x:Key="InfoValue" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -34,10 +40,16 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style x:Key="H2" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource Text}"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,12,0,4"/>
+            <Setter Property="Margin" Value="0,10,0,4"/>
+        </Style>
+        <Style x:Key="Stat" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Text" Value="—"/>
         </Style>
         <Style x:Key="Pill" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="10,4"/>
@@ -45,168 +57,334 @@
             <Setter Property="FontSize" Value="12"/>
         </Style>
 
-        <!-- One line of a checklist: ✓ / ! / ✗, title, detail -->
+        <!-- Segmented choice (feel presets): the active one is filled -->
+        <Style x:Key="Seg" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="{StaticResource Card2}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="0,7" Margin="0,0,6,0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter Property="Foreground" Value="#14141B"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Header toggle (進階設定) -->
+        <Style x:Key="HeaderToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="{StaticResource Card2}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="12,6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Problem line in the banner -->
+        <DataTemplate x:Key="IssueTemplate">
+            <TextBlock Margin="0,2" TextTrimming="CharacterEllipsis" ToolTip="{Binding Value}">
+                <Run Text="✗ " Foreground="{StaticResource Accent}" FontWeight="Bold"/><Run Text="{Binding Label, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="　"/><Run Text="{Binding Value, Mode=OneWay}" Foreground="{StaticResource Sub}"/>
+            </TextBlock>
+        </DataTemplate>
+
+        <!-- Checklist line: details only for items that are not OK -->
         <DataTemplate x:Key="CheckTemplate">
-            <Grid Margin="0,3">
+            <Grid Margin="0,2">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="18"/>
                     <ColumnDefinition/>
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="Icon" Text="{Binding Icon}" FontWeight="Bold" Foreground="#5CE08A"/>
                 <StackPanel Grid.Column="1">
                     <TextBlock Text="{Binding Label}" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding Value}" Style="{StaticResource Hint}"/>
+                    <TextBlock x:Name="Detail" Text="{Binding Value}" Style="{StaticResource Hint}" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Level}" Value="Warn">
                     <Setter TargetName="Icon" Property="Foreground" Value="Orange"/>
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Level}" Value="Bad">
                     <Setter TargetName="Icon" Property="Foreground" Value="{StaticResource Accent}"/>
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
-    <Grid Margin="18,14,18,10">
+    <Grid Margin="16,12,16,14">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
         <!-- Header -->
         <Grid Margin="0,0,0,12">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Grid Width="34" Height="34" Margin="0,0,12,0">
+                <Grid Width="32" Height="32" Margin="0,0,12,0">
                     <Ellipse Fill="{StaticResource Accent}"/>
-                    <Ellipse Width="14" Height="14" Stroke="#14141B" StrokeThickness="3"/>
+                    <Ellipse Width="13" Height="13" Stroke="#14141B" StrokeThickness="3"/>
                 </Grid>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="BetterTablet" FontSize="20" FontWeight="Bold"/>
-                    <TextBlock Text="{Binding HeaderSubtitle}" Style="{StaticResource Hint}"/>
+                    <TextBlock Text="BetterTablet" FontSize="19" FontWeight="Bold"/>
+                    <TextBlock Text="osu! 專用低延遲繪圖板驅動" Style="{StaticResource Hint}"/>
                 </StackPanel>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="15" Padding="12,6" Margin="0,0,8,0">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="Orange" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="StatusText" Text="啟動中…" VerticalAlignment="Center" MaxWidth="460" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="StatusText" Text="啟動中…" VerticalAlignment="Center" MaxWidth="380" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
-                <Button Content="重新偵測" Style="{StaticResource Pill}" Margin="0,0,8,0" Click="Redetect_Click"
-                        ToolTip="換了一塊板子、或板子沒反應時：重新尋找並初始化"/>
+                <ToggleButton x:Name="AdvancedToggle" Content="進階設定" Style="{StaticResource HeaderToggle}" Margin="0,0,8,0"/>
                 <Button x:Name="LaunchOsuButton" Content="▶ 開啟 osu!" Style="{StaticResource AccentButton}" Click="LaunchOsu_Click"/>
             </StackPanel>
         </Grid>
 
-        <!-- OTD conflict banner -->
+        <!-- OpenTabletDriver is holding the tablet -->
         <Border x:Name="OtdBanner" Grid.Row="1" Visibility="Collapsed" Background="#3A1F2C" BorderBrush="{StaticResource Accent}" BorderThickness="1"
-                CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
+                CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
             <Grid>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/>
-                    <TextBlock Text="兩個驅動同時讀板子會讓游標亂跳。BetterTablet 會等 OTD 關閉後自動接管。" Style="{StaticResource Hint}"/>
-                </StackPanel>
+                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,170,0">
+                    <Run Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/><Run Text="　兩個驅動同時讀板子會讓游標亂跳" Foreground="{StaticResource Sub}"/>
+                </TextBlock>
                 <Button Content="關閉 OTD 並接管" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="CloseOtd_Click"/>
             </Grid>
         </Border>
 
-        <!-- Content -->
-        <Grid Grid.Row="2">
+        <!-- Only real problems (red items) -->
+        <Border Grid.Row="2" Visibility="{Binding HasIssues, Converter={StaticResource BoolVis}}" Background="#3A1F2C" BorderBrush="{StaticResource Accent}"
+                BorderThickness="1" CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ItemsControl ItemsSource="{Binding Issues}" ItemTemplate="{StaticResource IssueTemplate}" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="一鍵修正" Style="{StaticResource AccentButton}" VerticalAlignment="Center" Margin="12,0,0,0"
+                        Visibility="{Binding OsuNeedsFix, Converter={StaticResource BoolVis}}" Click="FixOsu_Click"
+                        ToolTip="把板子對應到 osu! 的螢幕，並修改 osu! 設定檔（osu! 要先關閉，會自動備份）"/>
+            </Grid>
+        </Border>
+
+        <!-- ============================== Main ============================== -->
+        <Grid x:Name="MainPanel" Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.3*"/>
-                <ColumnDefinition Width="14"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="1.45*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*" MinWidth="360"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left: mapping + osu! -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <!-- Screen + tablet area -->
+            <Border Style="{StaticResource Box}" Margin="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="104"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <TextBlock Text="螢幕與範圍" Style="{StaticResource H1}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <Button Content="置中" Style="{StaticResource Pill}" Click="CenterArea_Click"/>
+                            <Button Content="全板" Style="{StaticResource Pill}" Margin="0" Click="FullArea_Click"/>
+                        </StackPanel>
+                    </Grid>
+                    <ui:DisplayMap x:Name="DisplayMapControl" Grid.Row="1" ToolTip="點一個螢幕，板子就對應到那個螢幕"/>
+                    <ui:AreaEditor x:Name="AreaEditorControl" Grid.Row="2" Margin="0,8,0,0" MinHeight="150"/>
+                    <WrapPanel Grid.Row="3" Margin="0,10,0,0">
+                        <TextBlock Text="寬" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding AreaWidth, StringFormat=0.##}" Margin="0,0,12,0"/>
+                        <TextBlock Text="高" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding AreaHeight, StringFormat=0.##}" Margin="0,0,12,0"/>
+                        <TextBlock Text="中心 X" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding AreaX, StringFormat=0.##}" Margin="0,0,12,0"/>
+                        <TextBlock Text="中心 Y" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding AreaY, StringFormat=0.##}" Margin="0,0,12,0"/>
+                        <TextBlock Text="旋轉" Style="{StaticResource FieldLabel}"/>
+                        <TextBox Style="{StaticResource Field}" Width="46" Text="{Binding AreaRotation, StringFormat=0.#}" Margin="0,0,4,0"/>
+                        <TextBlock Text="mm / °" Style="{StaticResource FieldLabel}" Margin="0,0,18,0"/>
+                        <CheckBox Content="鎖定螢幕比例" IsChecked="{Binding LockAspect}" Margin="0,4,0,0"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Border Style="{StaticResource CardBorder}">
+                    <!-- Feel -->
+                    <Border Style="{StaticResource Box}">
                         <StackPanel>
-                            <Grid>
-                                <TextBlock Text="螢幕對應" Style="{StaticResource H1}"/>
-                                <TextBlock Text="點一個螢幕，板子就對應到那個螢幕；每種螢幕配置各自記住" Style="{StaticResource Hint}" HorizontalAlignment="Right"/>
-                            </Grid>
-                            <ui:DisplayMap x:Name="DisplayMapControl" Height="130"/>
-                            <WrapPanel Margin="0,10,0,0">
-                                <TextBlock Text="左" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding DispLeft, StringFormat=0}" Margin="0,0,14,0"/>
-                                <TextBlock Text="上" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding DispTop, StringFormat=0}" Margin="0,0,14,0"/>
-                                <TextBlock Text="寬" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding DispWidth, StringFormat=0}" Margin="0,0,14,0"/>
-                                <TextBlock Text="高" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding DispHeight, StringFormat=0}" Margin="0,0,6,0"/>
-                                <TextBlock Text="px" Style="{StaticResource FieldLabel}"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource CardBorder}">
-                        <StackPanel>
-                            <Grid>
-                                <TextBlock Text="板子範圍" Style="{StaticResource H1}"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                    <Button Content="置中" Style="{StaticResource Pill}" Click="CenterArea_Click"/>
-                                    <Button Content="全板" Style="{StaticResource Pill}" Click="FullArea_Click"/>
-                                    <Button Content="從 OTD 匯入" Style="{StaticResource Pill}" Margin="0" Click="ImportOtd_Click"/>
-                                </StackPanel>
-                            </Grid>
-                            <ui:AreaEditor x:Name="AreaEditorControl" Height="290"/>
-                            <WrapPanel Margin="0,10,0,4">
-                                <TextBlock Text="寬" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding AreaWidth, StringFormat=0.###}" Margin="0,0,12,0"/>
-                                <TextBlock Text="高" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding AreaHeight, StringFormat=0.###}" Margin="0,0,12,0"/>
-                                <TextBlock Text="中心 X" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding AreaX, StringFormat=0.###}" Margin="0,0,12,0"/>
-                                <TextBlock Text="中心 Y" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding AreaY, StringFormat=0.###}" Margin="0,0,12,0"/>
-                                <TextBlock Text="旋轉" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Field}" Width="50" Text="{Binding AreaRotation, StringFormat=0.#}" Margin="0,0,4,0"/>
-                                <TextBlock Text="mm / °" Style="{StaticResource FieldLabel}"/>
-                            </WrapPanel>
-                            <UniformGrid Columns="3" Margin="0,6,0,0">
-                                <CheckBox Content="鎖定螢幕比例" IsChecked="{Binding LockAspect}" Margin="0,4,18,4"/>
-                                <CheckBox Content="游標限制在範圍內" IsChecked="{Binding Clip}" Margin="0,4,18,4"/>
-                                <CheckBox Content="範圍外不動作" IsChecked="{Binding IgnoreOutside}" Margin="0,4,0,4"/>
+                            <TextBlock Text="手感" Style="{StaticResource H1}"/>
+                            <UniformGrid Columns="4" Margin="0,0,-6,0">
+                                <ToggleButton Content="原始" Tag="raw" Style="{StaticResource Seg}" IsChecked="{Binding IsRaw, Mode=OneWay}" Click="Preset_Click"/>
+                                <ToggleButton Content="穩定" Tag="stable" Style="{StaticResource Seg}" IsChecked="{Binding IsStable, Mode=OneWay}" Click="Preset_Click"/>
+                                <ToggleButton Content="平衡" Tag="balanced" Style="{StaticResource Seg}" IsChecked="{Binding IsBalanced, Mode=OneWay}" Click="Preset_Click"/>
+                                <ToggleButton Content="極速" Tag="fast" Style="{StaticResource Seg}" IsChecked="{Binding IsFast, Mode=OneWay}" Click="Preset_Click"/>
                             </UniformGrid>
-                            <TextBlock Text="範圍、手感與按鍵是每塊板子各自一份，換板子會自動切換。" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+                            <TextBlock Text="{Binding PresetHint}" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource CardBorder}">
+                    <!-- Pen and buttons -->
+                    <Border Style="{StaticResource Box}">
                         <StackPanel>
+                            <TextBlock Text="筆與按鍵" Style="{StaticResource H1}"/>
                             <Grid>
-                                <TextBlock Text="osu! 設定檢查" Style="{StaticResource H1}"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                    <Button Content="重新檢查" Style="{StaticResource Pill}" Click="RecheckOsu_Click"/>
-                                    <Button Content="一鍵修正" Style="{StaticResource Pill}" Margin="0" Click="FixOsu_Click" IsEnabled="{Binding OsuNeedsFix}"
-                                            ToolTip="修正紅色項目：把板子對應到 osu! 的螢幕，並修改 osu! 設定檔（需先關閉 osu!，會自動備份）"/>
-                                </StackPanel>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition/><ColumnDefinition Width="64"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="筆尖觸發 %" Style="{StaticResource RowLabel}" ToolTip="筆壓超過這個值才算按下（放開時有遲滯，不會連點）"/>
+                                <Grid Grid.Column="1" Margin="0,0,10,0">
+                                    <Border Height="4" CornerRadius="2" Background="{StaticResource Line}" VerticalAlignment="Center"/>
+                                    <Border Height="4" CornerRadius="2" Background="{StaticResource Accent2}" VerticalAlignment="Center" Opacity="0.7" RenderTransformOrigin="0,0.5">
+                                        <Border.RenderTransform><ScaleTransform x:Name="PressureScale" ScaleX="0"/></Border.RenderTransform>
+                                    </Border>
+                                    <Slider x:Name="TipSlider" Minimum="0" Maximum="30" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding TipThreshold}"/>
+                                </Grid>
+                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding TipThreshold, StringFormat=0.0}"/>
                             </Grid>
-                            <TextBlock Text="{Binding OsuCheckNote}" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
-                            <ItemsControl ItemsSource="{Binding OsuChecks}" ItemTemplate="{StaticResource CheckTemplate}"/>
+                            <TextBlock x:Name="PenStateText" Text="筆不在板子上" Style="{StaticResource Hint}" Margin="76,2,0,6"
+                                       ToolTip="藍色條是目前筆壓（滑桿刻度 0–30%）"/>
+
+                            <Grid Margin="0,3">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="筆尖" Style="{StaticResource RowLabel}"/>
+                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding TipAction}"/>
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding TipKey}" Tag="tip" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                         ToolTip="點一下再按想要的鍵" Visibility="{Binding TipAction, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,3">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="筆身下鍵" Style="{StaticResource RowLabel}"/>
+                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding Pen1Action}"/>
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen1Key}" Tag="pen1" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                         ToolTip="點一下再按想要的鍵" Visibility="{Binding Pen1Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,3">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="筆身上鍵" Style="{StaticResource RowLabel}"/>
+                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                          SelectedValue="{Binding Pen2Action}"/>
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen2Key}" Tag="pen2" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                         ToolTip="點一下再按想要的鍵" Visibility="{Binding Pen2Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Box}" Margin="0">
+                        <StackPanel>
+                            <CheckBox Content="開機時自動啟動（縮在系統匣）" IsChecked="{Binding Autostart}"/>
+                            <CheckBox Content="啟動時一併開啟 osu!" IsChecked="{Binding LaunchOsuOnStart}"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
+        </Grid>
 
-            <!-- Right: auto-tune / feel / buttons / system -->
+        <!-- ============================== Advanced ============================== -->
+        <Grid x:Name="AdvancedPanel" Grid.Row="3" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Filter parameters -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <Border Style="{StaticResource Box}" Margin="0">
+                    <StackPanel>
+                        <TextBlock Text="手感參數" Style="{StaticResource H1}"/>
+                        <CheckBox Content="升頻輸出（補足兩次回報之間的游標）" IsChecked="{Binding Upsample}"/>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="輸出頻率 Hz" Style="{StaticResource RowLabel}"/>
+                            <Slider Grid.Column="1" Minimum="250" Maximum="2000" TickFrequency="250" IsSnapToTickEnabled="True" Value="{Binding UpsampleHz}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding UpsampleHz, StringFormat=0}"/>
+                        </Grid>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="預測 ms" Style="{StaticResource RowLabel}" ToolTip="越高越跟手；太高急停會衝過頭。0 = 關閉"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="10" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding PredictionMs}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding PredictionMs, StringFormat=0.0}"/>
+                        </Grid>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="預測上限 mm" Style="{StaticResource RowLabel}" ToolTip="預測最多把游標往前推多遠"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="6" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding PredictionMaxMm}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding PredictionMaxMm, StringFormat=0.0}"/>
+                        </Grid>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="預測反應" Style="{StaticResource RowLabel}" ToolTip="高 = 反應快但較抖；低 = 較穩"/>
+                            <Slider Grid.Column="1" Minimum="0.1" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="{Binding PredictionResponse}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding PredictionResponse, StringFormat=0.00}"/>
+                        </Grid>
+                        <CheckBox Content="動態預測（急停煞車、彎道轉彎）" IsChecked="{Binding DynamicPrediction}"/>
+                        <CheckBox Content="靜止防抖" IsChecked="{Binding Stabilizer}" Margin="0,8,0,4"/>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="靜止平滑 Hz" Style="{StaticResource RowLabel}" ToolTip="越低，筆不動時游標越穩"/>
+                            <Slider Grid.Column="1" Minimum="1" Maximum="40" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding MinCutoff}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding MinCutoff, StringFormat=0.0}"/>
+                        </Grid>
+                        <Grid Margin="0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="92"/><ColumnDefinition/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="移動放開 β" Style="{StaticResource RowLabel}" ToolTip="越高，一移動就越快取消平滑"/>
+                            <Slider Grid.Column="1" Minimum="0" Maximum="20" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding Beta}" Margin="0,0,8,0"/>
+                            <TextBox Grid.Column="2" Style="{StaticResource Field}" Width="Auto" Text="{Binding Beta, StringFormat=0.0}"/>
+                        </Grid>
+                        <TextBlock Text="手動調整後會變成「自訂」，在主畫面點任一個手感就會改回自動。" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+
+            <!-- Measurements, live numbers, PC -->
             <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <Border Style="{StaticResource CardBorder}">
+                    <Border Style="{StaticResource Box}">
                         <StackPanel>
-                            <Grid>
-                                <TextBlock Text="自動最佳化" Style="{StaticResource H1}"/>
-                                <Button Content="套用建議值" Style="{StaticResource Pill}" Margin="0" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                        Click="ApplyRecommended_Click" ToolTip="依這塊板子的實測回報率、雜訊，以及目前的範圍與螢幕，算出延遲最低又不抖的參數"/>
-                            </Grid>
-                            <TextBlock Text="{Binding TuneStatus}" Foreground="{StaticResource Accent2}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <TextBlock Text="板子實測" Style="{StaticResource H1}"/>
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -227,150 +405,87 @@
                                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding TuneNoise}" Style="{StaticResource InfoValue}"/>
                                 <TextBlock Grid.Row="3" Text="靈敏度" Style="{StaticResource InfoLabel}"/>
                                 <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding TuneScale}" Style="{StaticResource InfoValue}"/>
-                                <TextBlock Grid.Row="4" Text="建議參數" Style="{StaticResource InfoLabel}"/>
+                                <TextBlock Grid.Row="4" Text="自動參數" Style="{StaticResource InfoLabel}"/>
                                 <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding TuneRecommend}" Style="{StaticResource InfoValue}"/>
                             </Grid>
-                            <TextBlock Text="電腦環境" Style="{StaticResource H2}"/>
+                            <TextBlock Text="即時" Style="{StaticResource H2}"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,0,6">
+                                    <TextBlock Text="板子回報率" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="ReportRateText" Style="{StaticResource Stat}"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,6">
+                                    <TextBlock Text="游標輸出率" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="EmitRateText" Style="{StaticResource Stat}"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="驅動處理時間" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="ProcText" Style="{StaticResource Stat}"/>
+                                </StackPanel>
+                                <StackPanel ToolTip="USB／系統排程讓回報到達時間晃動的程度。取樣時鐘會把它濾掉，這裡只是顯示。">
+                                    <TextBlock Text="到達抖動" Style="{StaticResource Hint}"/>
+                                    <TextBlock x:Name="JitterText" Style="{StaticResource Stat}"/>
+                                </StackPanel>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Box}" Margin="0">
+                        <StackPanel>
+                            <TextBlock Text="電腦" Style="{StaticResource H1}"/>
                             <ItemsControl ItemsSource="{Binding PcChecks}" ItemTemplate="{StaticResource CheckTemplate}"/>
                         </StackPanel>
                     </Border>
+                </StackPanel>
+            </ScrollViewer>
 
-                    <Border Style="{StaticResource CardBorder}">
+            <!-- osu! and other options -->
+            <ScrollViewer Grid.Column="4" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Style="{StaticResource Box}">
                         <StackPanel>
-                            <TextBlock Text="延遲與手感" Style="{StaticResource H1}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Button Content="原始" Style="{StaticResource Pill}" Tag="raw" Click="Preset_Click" ToolTip="不做任何處理，等同 OTD 預設"/>
-                                <Button Content="穩定" Style="{StaticResource Pill}" Tag="stable" Click="Preset_Click" ToolTip="強防抖、輕預測：適合精準型圖（依這塊板子計算）"/>
-                                <Button Content="平衡" Style="{StaticResource Pill}" Tag="balanced" Click="Preset_Click" ToolTip="自動最佳化的建議值"/>
-                                <Button Content="極速" Style="{StaticResource Pill}" Tag="fast" Click="Preset_Click" ToolTip="強預測：最跟手，急停會稍微衝過頭（依這塊板子計算）"/>
-                            </StackPanel>
-
-                            <CheckBox Content="升頻輸出（補足板子每次回報之間的游標位置）" IsChecked="{Binding Upsample}"/>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="輸出頻率 Hz" Style="{StaticResource RowLabel}"/>
-                                <Slider Grid.Column="1" Minimum="250" Maximum="2000" TickFrequency="250" IsSnapToTickEnabled="True" Value="{Binding UpsampleHz}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding UpsampleHz, StringFormat=0}"/>
-                            </Grid>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="預測 ms" Style="{StaticResource RowLabel}" ToolTip="越高越跟手；太高急停會衝過頭。0 = 關閉"/>
-                                <Slider Grid.Column="1" Minimum="0" Maximum="10" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding PredictionMs}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding PredictionMs, StringFormat=0.0}"/>
-                            </Grid>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="預測上限 mm" Style="{StaticResource RowLabel}" ToolTip="預測最多把游標往前推多遠"/>
-                                <Slider Grid.Column="1" Minimum="0" Maximum="6" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding PredictionMaxMm}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding PredictionMaxMm, StringFormat=0.0}"/>
-                            </Grid>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="預測反應" Style="{StaticResource RowLabel}" ToolTip="高 = 反應快但較抖；低 = 較穩"/>
-                                <Slider Grid.Column="1" Minimum="0.1" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="{Binding PredictionResponse}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding PredictionResponse, StringFormat=0.00}"/>
-                            </Grid>
-                            <CheckBox Content="動態預測（急停時煞車、彎道時轉彎，減少衝過頭）" IsChecked="{Binding DynamicPrediction}" Margin="0,4,0,0"/>
-
-                            <CheckBox Content="靜止防抖（One Euro，移動時幾乎零延遲）" IsChecked="{Binding Stabilizer}" Margin="0,10,0,4"/>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="靜止平滑 Hz" Style="{StaticResource RowLabel}" ToolTip="越低，筆不動時游標越穩"/>
-                                <Slider Grid.Column="1" Minimum="1" Maximum="40" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding MinCutoff}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding MinCutoff, StringFormat=0.0}"/>
-                            </Grid>
-                            <Grid Margin="0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="移動放開 β" Style="{StaticResource RowLabel}" ToolTip="越高，一移動就越快取消平滑"/>
-                                <Slider Grid.Column="1" Minimum="0" Maximum="20" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding Beta}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding Beta, StringFormat=0.0}"/>
-                            </Grid>
+                            <TextBlock Text="osu! 設定" Style="{StaticResource H1}"/>
+                            <TextBlock Text="{Binding OsuCheckNote}" Style="{StaticResource Hint}" Margin="0,0,0,4"
+                                       Visibility="{Binding HasOsuNote, Converter={StaticResource BoolVis}}"/>
+                            <ItemsControl ItemsSource="{Binding OsuChecks}" ItemTemplate="{StaticResource CheckTemplate}"/>
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource CardBorder}">
+                    <Border Style="{StaticResource Box}" Margin="0">
                         <StackPanel>
-                            <TextBlock Text="筆與按鍵" Style="{StaticResource H1}"/>
-                            <Grid Margin="0,2,0,6">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="筆尖觸發 %" Style="{StaticResource RowLabel}"/>
-                                <Grid Grid.Column="1" Margin="0,0,10,0">
-                                    <Border Height="4" CornerRadius="2" Background="{StaticResource Line}" VerticalAlignment="Center"/>
-                                    <Border x:Name="PressureBar" Height="4" CornerRadius="2" Background="{StaticResource Accent2}" HorizontalAlignment="Left" Width="0" VerticalAlignment="Center" Opacity="0.7"/>
-                                    <Slider Minimum="0" Maximum="30" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding TipThreshold}" x:Name="TipSlider"/>
-                                </Grid>
-                                <TextBox Grid.Column="2" Style="{StaticResource Field}" Text="{Binding TipThreshold, StringFormat=0.0}"/>
-                            </Grid>
-                            <TextBlock Text="藍色條 = 目前筆壓（滑桿刻度 0–30%）。放開時有遲滯，不會因為壓力抖動而連點。" Style="{StaticResource Hint}" Margin="110,0,0,8"/>
-
-                            <Grid Margin="0,4">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="筆尖" Style="{StaticResource RowLabel}"/>
-                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                          SelectedValue="{Binding TipAction}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Height="30" Text="{Binding TipKey}" Tag="tip" IsReadOnly="True" PreviewKeyDown="KeyCapture" ToolTip="點一下再按想要的鍵"
-                                         IsEnabled="{Binding TipAction, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
-                            </Grid>
-                            <Grid Margin="0,4">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="筆身下鍵" Style="{StaticResource RowLabel}"/>
-                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                          SelectedValue="{Binding Pen1Action}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Height="30" Text="{Binding Pen1Key}" Tag="pen1" IsReadOnly="True" PreviewKeyDown="KeyCapture" ToolTip="點一下再按想要的鍵"
-                                         IsEnabled="{Binding Pen1Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
-                            </Grid>
-                            <Grid Margin="0,4">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="筆身上鍵" Style="{StaticResource RowLabel}"/>
-                                <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                          SelectedValue="{Binding Pen2Action}" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="2" Height="30" Text="{Binding Pen2Key}" Tag="pen2" IsReadOnly="True" PreviewKeyDown="KeyCapture" ToolTip="點一下再按想要的鍵"
-                                         IsEnabled="{Binding Pen2Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource CardBorder}">
-                        <StackPanel>
-                            <TextBlock Text="系統" Style="{StaticResource H1}"/>
-                            <CheckBox Content="高優先順序執行（減少遊戲時卡頓）" IsChecked="{Binding HighPriority}"/>
-                            <CheckBox Content="開機時自動啟動（直接縮在系統匣）" IsChecked="{Binding Autostart}"/>
-                            <CheckBox Content="關閉視窗時縮到系統匣（驅動繼續運作）" IsChecked="{Binding MinimizeToTray}"/>
-                            <CheckBox Content="啟動 BetterTablet 時自動開啟 osu!" IsChecked="{Binding LaunchOsuOnStart}"/>
+                            <TextBlock Text="其他" Style="{StaticResource H1}"/>
+                            <TextBlock Text="對應的螢幕範圍（px）" Style="{StaticResource Hint}" Margin="0,0,0,4"/>
+                            <UniformGrid Columns="2" Margin="0,0,0,4">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="左" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Style="{StaticResource Field}" Text="{Binding DispLeft, StringFormat=0}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="上" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Style="{StaticResource Field}" Text="{Binding DispTop, StringFormat=0}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="寬" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Style="{StaticResource Field}" Text="{Binding DispWidth, StringFormat=0}"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="高" Style="{StaticResource FieldLabel}"/>
+                                    <TextBox Style="{StaticResource Field}" Text="{Binding DispHeight, StringFormat=0}"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <CheckBox Content="游標限制在範圍內" IsChecked="{Binding Clip}"/>
+                            <CheckBox Content="筆在範圍外時不動作" IsChecked="{Binding IgnoreOutside}"/>
+                            <CheckBox Content="高優先順序執行" IsChecked="{Binding HighPriority}"/>
+                            <CheckBox Content="關閉視窗時縮到系統匣" IsChecked="{Binding MinimizeToTray}"/>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button Content="重新偵測板子" Style="{StaticResource Pill}" Click="Redetect_Click" Margin="0,0,6,4"
+                                        ToolTip="換了一塊板子、或板子沒反應時：重新尋找並初始化"/>
+                                <Button Content="從 OTD 匯入範圍" Style="{StaticResource Pill}" Click="ImportOtd_Click" Margin="0,0,0,4"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-
-        <!-- Footer stats -->
-        <Border Grid.Row="3" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="14,8" Margin="0,2,0,0">
-            <UniformGrid Columns="6">
-                <StackPanel>
-                    <TextBlock Text="板子回報率" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="ReportRateText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="游標輸出率" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="EmitRateText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="驅動處理時間" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="ProcText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel ToolTip="USB／系統排程讓回報到達時間晃動的程度。取樣時鐘會把它濾掉，這裡只是顯示。">
-                    <TextBlock Text="到達抖動" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="JitterText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="筆狀態" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="PenText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="筆壓" Style="{StaticResource Hint}"/>
-                    <TextBlock x:Name="PressureText" Text="—" FontSize="15" FontWeight="SemiBold"/>
-                </StackPanel>
-            </UniformGrid>
-        </Border>
     </Grid>
 </Window>

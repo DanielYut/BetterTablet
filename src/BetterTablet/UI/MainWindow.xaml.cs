@@ -2,8 +2,8 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -12,53 +12,53 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BetterTablet.Core;
-using Forms = System.Windows.Forms;
 
 namespace BetterTablet.UI
 {
     public sealed class ActionIsKeyConverter : IValueConverter
     {
-        public object Convert(object value, Type t, object p, CultureInfo c) => value is ButtonAction a && a == ButtonAction.Key;
+        public object Convert(object value, Type t, object p, CultureInfo c)
+        {
+            bool key = value is ButtonAction a && a == ButtonAction.Key;
+            return t == typeof(Visibility) ? (key ? Visibility.Visible : Visibility.Collapsed) : key;
+        }
         public object ConvertBack(object value, Type t, object p, CultureInfo c) => Binding.DoNothing;
     }
 
+    /// <summary>
+    /// The settings window. It only views the <see cref="AppHost"/>: the driver keeps running without it, and everything
+    /// it subscribes to is released on close so the whole window can be collected.
+    /// </summary>
     public partial class MainWindow : Window
     {
         private static readonly Brush ConnectedBrush = Frozen(new SolidColorBrush(Color.FromRgb(0x5C, 0xE0, 0x8A)));
 
-        private readonly Engine _engine = new();
+        private readonly AppHost _host;
+        private readonly Engine _engine;
         private readonly MainViewModel _vm;
         private readonly DispatcherTimer _statsTimer;
         private readonly DispatcherTimer _slowLiveTimer;
         private readonly Stopwatch _statsWatch = Stopwatch.StartNew();
-        private Forms.NotifyIcon _tray;
-        private bool _exiting;
         private int _statsTicks;
+        private bool _closed;
 
         private static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }
 
-        public MainWindow()
+        public MainWindow(AppHost host)
         {
             InitializeComponent();
+            _host = host;
+            _engine = host.Engine;
+            _vm = host.Vm;
 
-            var settings = AppSettings.Load(out var note);
-            _vm = new MainViewModel(settings, _engine);
-            _vm.Save();
             DataContext = _vm;
             AreaEditorControl.Vm = _vm;
             AreaEditorControl.Engine = _engine;
             DisplayMapControl.Vm = _vm;
-            _vm.AreaChanged += () => { AreaEditorControl.InvalidateVisual(); DisplayMapControl.InvalidateVisual(); };
-            _vm.Toast += ShowToast;
-            _engine.TabletChanged += info => Dispatcher.BeginInvoke(() => _vm.OnTabletChanged(info));
-
-            App.SetHighPriority(settings.HighPriority);
-            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
-            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerChanged;
-            _engine.Start();
+            _vm.AreaChanged += OnAreaChanged;
 
             // Live pen view: every frame while the window is in front, ~30 fps while it is visible behind the game,
-            // nothing at all while hidden (the driver itself never depends on the UI).
+            // nothing at all while minimized (the driver itself never depends on the UI).
             _slowLiveTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
             _slowLiveTimer.Tick += (_, _) => LiveTick();
             Activated += (_, _) => { UpdateLiveMode(); RefreshChecks(); };
@@ -70,14 +70,18 @@ namespace BetterTablet.UI
             _statsTimer.Tick += (_, _) => OnStats();
             _statsTimer.Start();
 
-            SetupTray();
+            AdvancedToggle.Checked += (_, _) => ShowAdvanced(true);
+            AdvancedToggle.Unchecked += (_, _) => ShowAdvanced(false);
             SourceInitialized += (_, _) => UseDarkTitleBar();
+            Closed += (_, _) => Release();
             RefreshChecks();
+            OnStats();
+        }
 
-            if (note != null)
-                Loaded += (_, _) => ShowToast(note);
-            if (settings.LaunchOsuOnStart)
-                Loaded += (_, _) => LaunchOsu(quiet: true);
+        private void OnAreaChanged()
+        {
+            AreaEditorControl.InvalidateVisual();
+            DisplayMapControl.InvalidateVisual();
         }
 
         // ---------------- live updates ----------------
@@ -87,7 +91,7 @@ namespace BetterTablet.UI
 
         private void UpdateLiveMode()
         {
-            var want = !IsVisible || WindowState == WindowState.Minimized ? LiveMode.Off
+            var want = _closed || !IsVisible || WindowState == WindowState.Minimized ? LiveMode.Off
                      : IsActive ? LiveMode.EveryFrame : LiveMode.Slow;
             if (want == _live) return;
             if (_live == LiveMode.EveryFrame) CompositionTarget.Rendering -= OnRendering;
@@ -106,14 +110,33 @@ namespace BetterTablet.UI
             LiveTick();
         }
 
+        private int _penState = int.MinValue;
+
         private void LiveTick()
         {
+            if (_advanced) return; // nothing live on the advanced page except the 0.5 s stats
             AreaEditorControl.Tick();
             bool inRange = _engine.PenInRange;
             float pressure = inRange ? _engine.PressureFraction : 0f;
-            PressureBar.Width = Math.Clamp(pressure / 0.30, 0, 1) * TipSlider.ActualWidth;
-            SetText(PenText, !inRange ? "離開" : _engine.TipDown ? "按下" : "懸停");
-            SetText(PressureText, inRange ? $"{pressure * 100:0}%" : "—");
+            PressureScale.ScaleX = Math.Clamp(pressure / 0.30, 0, 1); // a transform: no layout pass per frame
+            int pct = (int)MathF.Round(pressure * 100);
+            int state = !inRange ? -1 : _engine.TipDown ? 1000 + pct : pct;
+            if (state != _penState) // format only when it changes (no per-frame strings)
+            {
+                _penState = state;
+                PenStateText.Text = !inRange ? "筆不在板子上" : $"{(state >= 1000 ? "按下" : "懸停")} · 筆壓 {pct}%";
+            }
+        }
+
+        private bool _advanced;
+
+        private void ShowAdvanced(bool on)
+        {
+            _advanced = on;
+            AdvancedToggle.Content = on ? "完成" : "進階設定";
+            MainPanel.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            AdvancedPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (on) OnStats();
         }
 
         private static void SetText(TextBlock tb, string s)
@@ -140,25 +163,23 @@ namespace BetterTablet.UI
             };
             OtdBanner.Visibility = _engine.Status == EngineStatus.BlockedByOtd ? Visibility.Visible : Visibility.Collapsed;
 
-            bool active = st.ReportHz > 1;
-            SetText(ReportRateText, active ? $"{st.ReportHz:0} Hz" : "—");
-            SetText(EmitRateText, st.EmitHz > 1 ? $"{st.EmitHz:0} Hz" : "—");
-            SetText(ProcText, active ? $"{st.ProcessUs:0.0} µs" : "—");
-            SetText(JitterText, active ? $"±{st.ArrivalJitterMs:0.00} ms" : "—");
-            if (_live == LiveMode.Off) LiveTick();
+            if (_advanced)
+            {
+                bool active = st.ReportHz > 1;
+                SetText(ReportRateText, active ? $"{st.ReportHz:0} Hz" : "—");
+                SetText(EmitRateText, st.EmitHz > 1 ? $"{st.EmitHz:0} Hz" : "—");
+                SetText(ProcText, active ? $"{st.ProcessUs:0.0} µs" : "—");
+                SetText(JitterText, active ? $"±{st.ArrivalJitterMs:0.00} ms" : "—");
+            }
 
-            _vm.UpdateMeasurement(_engine.GetMeasurement());
             if (++_statsTicks % 10 == 0) RefreshChecks(); // every 5 s: power state, osu! config
-
-            if (_tray != null)
-                _tray.Text = "BetterTablet - " + Truncate(_engine.StatusText, 50);
         }
 
-        private void RefreshChecks()
+        public void RefreshChecks()
         {
-            var monitors = DisplayMapControl.Monitors;
-            _vm.RefreshPcChecks(monitors);
-            _vm.RefreshOsuChecks(monitors);
+            if (_closed) return;
+            _vm.RefreshPcChecks();
+            _vm.RefreshOsuChecks(DisplayMapControl.Monitors);
             ScanDrivers();
         }
 
@@ -171,42 +192,24 @@ namespace BetterTablet.UI
             _scanningDrivers = true;
             try
             {
-                var found = await System.Threading.Tasks.Task.Run(DriverConflicts.FindRunning);
+                var found = await Task.Run(DriverConflicts.FindRunning);
                 if (_vm.SetDriverConflicts(found))
-                    _vm.RefreshPcChecks(DisplayMapControl.Monitors);
+                    _vm.RefreshPcChecks();
             }
             catch (Exception ex) { Log.Write("掃描其他驅動失敗：" + ex.Message); }
             finally { _scanningDrivers = false; }
         }
 
-        private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
-
-        private void OnDisplaysChanged(object sender, EventArgs e)
+        /// <summary>Monitors were added, removed or rearranged (the host already updated the mapping).</summary>
+        public void OnDisplaysChanged()
         {
-            Dispatcher.BeginInvoke(() =>
-            {
-                _engine.RefreshVirtualScreen();
-                DisplayMapControl.Reload();
-                var note = _vm.UseMonitorLayout(DisplayMapControl.Monitors);
-                DisplayMapControl.InvalidateVisual();
-                RefreshChecks();
-                if (note != null) ShowToast(note);
-            });
-        }
-
-        private void OnPowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
-        {
-            Dispatcher.BeginInvoke(RefreshChecks);
+            DisplayMapControl.Reload();
+            DisplayMapControl.InvalidateVisual();
+            RefreshChecks();
         }
 
         // ---------------- buttons ----------------
-        private void Preset_Click(object sender, RoutedEventArgs e) => _vm.ApplyPreset((string)((Button)sender).Tag);
-
-        private void ApplyRecommended_Click(object sender, RoutedEventArgs e)
-        {
-            _vm.ApplyRecommended();
-            ShowToast("已套用這塊板子的建議值（自動最佳化）");
-        }
+        private void Preset_Click(object sender, RoutedEventArgs e) => _vm.ApplyPreset((string)((FrameworkElement)sender).Tag);
 
         private void Redetect_Click(object sender, RoutedEventArgs e)
         {
@@ -242,12 +245,6 @@ namespace BetterTablet.UI
             else ShowToast("找不到 OpenTabletDriver 的範圍設定");
         }
 
-        private void RecheckOsu_Click(object sender, RoutedEventArgs e)
-        {
-            RefreshChecks();
-            ShowToast("已重新檢查 osu! 設定");
-        }
-
         private void FixOsu_Click(object sender, RoutedEventArgs e)
         {
             ShowToast(_vm.FixOsu(DisplayMapControl.Monitors));
@@ -267,26 +264,7 @@ namespace BetterTablet.UI
             ShowToast("已關閉 OpenTabletDriver，正在接管板子…");
         }
 
-        private void LaunchOsu_Click(object sender, RoutedEventArgs e) => LaunchOsu(quiet: false);
-
-        private void LaunchOsu(bool quiet)
-        {
-            if (OsuConfig.IsOsuRunning()) { if (!quiet) ShowToast("osu! 已經在執行了"); return; }
-
-            var path = _vm.S.OsuPath;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-                path = AppSettings.DefaultOsuPath();
-            if (string.IsNullOrEmpty(path))
-            {
-                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "osu!.exe|osu!.exe", Title = "找到 osu!.exe" };
-                if (dlg.ShowDialog(this) != true) return;
-                path = dlg.FileName;
-            }
-            _vm.S.OsuPath = path;
-            _vm.Save();
-            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) }); }
-            catch (Exception ex) { ShowToast("無法開啟 osu!：" + ex.Message); }
-        }
+        private void LaunchOsu_Click(object sender, RoutedEventArgs e) => _host.LaunchOsu(quiet: false);
 
         private void KeyCapture(object sender, KeyEventArgs e)
         {
@@ -306,80 +284,40 @@ namespace BetterTablet.UI
         private bool _toastActive;
         private DateTime _toastUntil;
 
-        private void ShowToast(string text)
+        /// <summary>Show a short notice in the status line for a few seconds, then the live status takes over again.</summary>
+        public void ShowToast(string text)
         {
-            if (string.IsNullOrEmpty(text)) return;
-            if (_tray != null && !IsVisible)
-            {
-                _tray.ShowBalloonTip(2500, "BetterTablet", text, Forms.ToolTipIcon.Info);
-                return;
-            }
-            // Keep the message up for a few seconds before the live status takes over again.
+            if (string.IsNullOrEmpty(text) || _closed) return;
             StatusText.Text = text;
             StatusText.ToolTip = text;
             _toastActive = true;
             _toastUntil = DateTime.UtcNow.AddSeconds(4);
         }
 
-        // ---------------- tray / window lifecycle ----------------
-        private void SetupTray()
-        {
-            var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("開啟 BetterTablet", null, (_, _) => ShowFromTray());
-            menu.Items.Add("開啟 osu!", null, (_, _) => Dispatcher.Invoke(() => LaunchOsu(false)));
-            menu.Items.Add("重新偵測板子", null, (_, _) => _engine.Redetect());
-            var pause = new Forms.ToolStripMenuItem("暫停游標輸出") { CheckOnClick = true };
-            pause.CheckedChanged += (_, _) => _engine.PauseOutput = pause.Checked;
-            menu.Items.Add(pause);
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("結束", null, (_, _) => Dispatcher.Invoke(ExitApp));
-
-            _tray = new Forms.NotifyIcon
-            {
-                Icon = MakeTrayIcon(),
-                Text = "BetterTablet",
-                Visible = true,
-                ContextMenuStrip = menu,
-            };
-            _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
-        }
-
-        private void ShowFromTray()
-        {
-            Dispatcher.Invoke(() =>
-            {
-                Show();
-                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-                Activate();
-            });
-        }
-
+        // ---------------- lifecycle ----------------
         protected override void OnClosing(CancelEventArgs e)
         {
-            if (!_exiting && _vm.MinimizeToTray)
+            base.OnClosing(e);
+            if (!_host.Exiting && !_vm.MinimizeToTray)
             {
+                // Not kept in the tray: closing the window ends BetterTablet.
                 e.Cancel = true;
-                Hide();
-                _tray?.ShowBalloonTip(2000, "BetterTablet", "驅動仍在背景執行，右鍵系統匣圖示可以結束。", Forms.ToolTipIcon.Info);
-                return;
+                Dispatcher.BeginInvoke(_host.Exit);
             }
-            ExitApp();
         }
 
-        private void ExitApp()
+        /// <summary>Drop every link from long-lived objects (view-model, timers, static events) so the window is collectable.</summary>
+        private void Release()
         {
-            if (_exiting) return;
-            _exiting = true;
-            _vm.Save();
-            if (_live == LiveMode.EveryFrame) CompositionTarget.Rendering -= OnRendering;
+            _closed = true;
+            UpdateLiveMode();
             _slowLiveTimer.Stop();
             _statsTimer.Stop();
-            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged;
-            Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerChanged;
-            _engine.Dispose();
-            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
-            Close();
-            Application.Current.Shutdown();
+            _vm.AreaChanged -= OnAreaChanged;
+            AreaEditorControl.Vm = null;
+            AreaEditorControl.Engine = null;
+            DisplayMapControl.Vm = null;
+            DataContext = null;
         }
 
         // ---------------- cosmetics ----------------
@@ -393,13 +331,6 @@ namespace BetterTablet.UI
             DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));          // immersive dark mode
             int caption = 0x001B1414;                                      // COLORREF (BGR) of #14141B
             DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));     // caption colour (Win11)
-        }
-
-        /// <summary>The multi-size app icon at the tray's own size (crisp at any DPI).</summary>
-        private static System.Drawing.Icon MakeTrayIcon()
-        {
-            using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico")).Stream;
-            return new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
         }
     }
 }
