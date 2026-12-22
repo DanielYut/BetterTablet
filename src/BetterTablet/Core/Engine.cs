@@ -134,7 +134,11 @@ namespace BetterTablet.Core
             _upsampleThread.Start();
         }
 
-        private void OnDevicesChanged(object sender, DeviceListChangedEventArgs e) => _devicesChanged.Set();
+        private void OnDevicesChanged(object sender, DeviceListChangedEventArgs e)
+        {
+            TabletDevice.ForgetNotTablets();
+            _devicesChanged.Set();
+        }
 
         public void Apply(AppSettings s)
         {
@@ -187,6 +191,7 @@ namespace BetterTablet.Core
         public void Redetect()
         {
             _redetect = true;
+            TabletDevice.ForgetNotTablets();
             _device?.Dispose(); // unblocks the read thread, which then reconnects
             _devicesChanged.Set();
         }

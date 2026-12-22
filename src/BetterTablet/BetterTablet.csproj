@@ -3,7 +3,6 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -14,7 +13,6 @@
     <Version>1.2.0</Version>
     <Product>BetterTablet</Product>
     <Description>Low-latency tablet driver for osu!</Description>
-    <NoWarn>WFAC010;WFO0003</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
     <!-- Runtime: profile-guided JIT for the hot paths; background GC so the UI thread's garbage never blocks input threads. -->
@@ -30,10 +28,6 @@
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <!-- OpenTabletDriver's tablet database and report parsers (LGPL-3.0-or-later). -->
     <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.8.1" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Resource Include="app.ico" />
   </ItemGroup>
 
   <!-- License texts travel with every build. -->

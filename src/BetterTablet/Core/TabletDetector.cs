@@ -33,11 +33,41 @@ namespace BetterTablet.Core
     /// </summary>
     public static class TabletDetector
     {
-        private static readonly Lazy<IReadOnlyList<TabletConfiguration>> ConfigsLazy =
-            new(() => new DeviceConfigurationProvider().TabletConfigurations.ToList());
+        private static readonly object DatabaseGate = new();
+        private static IReadOnlyList<TabletConfiguration> s_configs;
         private static readonly Lazy<ReportParserProvider> ParsersLazy = new(() => new ReportParserProvider());
 
-        public static IReadOnlyList<TabletConfiguration> Configurations => ConfigsLazy.Value;
+        /// <summary>
+        /// The whole database, parsed on first use. Only a tablet this PC has not used before needs it
+        /// (see <see cref="TabletCache"/>), so it is dropped again with <see cref="ReleaseDatabase"/>.
+        /// </summary>
+        public static IReadOnlyList<TabletConfiguration> Configurations
+        {
+            get
+            {
+                lock (DatabaseGate)
+                {
+                    if (s_configs == null)
+                    {
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        s_configs = new DeviceConfigurationProvider().TabletConfigurations.ToList();
+                        LoadMs = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    }
+                    return s_configs;
+                }
+            }
+        }
+
+        /// <summary>How long the last database load took.</summary>
+        public static double LoadMs { get; private set; }
+
+        public static void ReleaseDatabase()
+        {
+            lock (DatabaseGate) s_configs = null;
+        }
+
+        /// <summary>This exact build of the database (changes whenever the library is replaced).</summary>
+        public static string DatabaseId => typeof(DeviceConfigurationProvider).Assembly.ManifestModule.ModuleVersionId.ToString();
 
         public static IReportParser<IDeviceReport> CreateParser(string name) => ParsersLazy.Value.GetReportParser(name);
 

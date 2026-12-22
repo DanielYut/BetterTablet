@@ -37,8 +37,11 @@
 - 只有真的會出錯的項目（例如 osu! 設定錯誤、其他驅動在搶板子）才會在上方顯示紅色提示。
 
 **省記憶體**
-- 縮在系統匣時約 25 MB。設定視窗關閉後，會在筆離開板子時換成全新的背景程序，把介面用過的記憶體整個還回去（不會打斷正在用的筆）。
-- 介面用 CPU 繪製，不載入顯示卡驅動（視窗開著時約 95 MB，硬體加速約 165 MB）；即時預覽只重畫筆跡那一小塊。
+- 縮在系統匣時，工作管理員只顯示約 5 MB。啟動完成後（筆不在板子上時）會把啟動過程用完的記憶體一次還給 Windows。
+- 設定視窗關閉後，會在筆離開板子時換成全新的背景程序，把介面用過的記憶體整個還回去（不會打斷正在用的筆）。
+- 背景程序不載入繪圖相關元件：WPF 繪圖引擎與影像解碼等打開視窗才載入，系統匣圖示直接用 Windows API。
+- 用過的板子會記在快取裡，之後啟動不必載入整個板子資料庫（也更快連上板子）。
+- 介面用 CPU 繪製，顯示卡驅動不會為它配置大量記憶體（視窗開著時約 85 MB，硬體加速約 165 MB）；即時預覽只重畫筆跡那一小塊。
 - 開機自動啟動時直接縮在系統匣，完全不建立視窗。
 
 **osu! 設定檢查**
@@ -72,7 +75,7 @@
 4. 選一個手感（推薦「平衡」）。筆在板子上用幾秒，就會依實測的回報率與雜訊自動調整。
 5. 關掉視窗，驅動會在系統匣繼續執行。再開一次 `BetterTablet.exe` 或點系統匣圖示，就能叫出設定視窗。
 
-設定檔與記錄檔在 `%APPDATA%\BetterTablet\`（`settings.json`、`log.txt`）。
+設定檔與記錄檔在 `%APPDATA%\BetterTablet\`（`settings.json`、`log.txt`；`tablets.json` 是用過的板子的快取，刪掉也沒關係）。
 
 ## 模擬數據
 
@@ -120,10 +123,10 @@ dotnet publish src/BetterTablet -c Release -r win-x64 --self-contained false -p:
 |---|---|
 | `src/BetterTablet/Core/LowLatencyCore.cs` | 純數學濾波核心：取樣時鐘、One Euro、動態預測、升頻 |
 | `src/BetterTablet/Core/AutoTune.cs` / `NoiseMeter.cs` | 自動最佳化與雜訊量測 |
-| `src/BetterTablet/Core/TabletDetector.cs` / `TabletDevice.cs` / `Hid.cs` | 偵測（OTD 資料庫）與低延遲 HID 讀取 |
+| `src/BetterTablet/Core/TabletDetector.cs` / `TabletCache.cs` / `TabletDevice.cs` / `Hid.cs` | 偵測（OTD 資料庫＋用過的板子快取）與低延遲 HID 讀取 |
 | `src/BetterTablet/Core/Engine.cs` | 讀取執行緒、升頻執行緒、範圍對應、`SendInput` |
 | `src/BetterTablet/Core/Native.cs` | Win32：輸入、計時器、MMCSS、CPU 拓撲、電源、螢幕 |
-| `src/BetterTablet/UI/AppHost.cs` | 常駐部分：驅動、設定與自動調整、系統匣（視窗關著也在跑） |
+| `src/BetterTablet/UI/AppHost.cs` / `TrayIcon.cs` | 常駐部分：驅動、設定與自動調整、系統匣（原生 Win32，視窗關著也在跑） |
 | `src/BetterTablet/UI/` | WPF 設定視窗（需要時才建立，關閉後整個釋放） |
 | `src/BetterTablet.Bench/` | 自我測試與模擬 |
 

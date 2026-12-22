@@ -14,6 +14,7 @@
     <Compile Include="../BetterTablet/Core/AutoTune.cs" Link="Core/AutoTune.cs" />
     <Compile Include="../BetterTablet/Core/Settings.cs" Link="Core/Settings.cs" />
     <Compile Include="../BetterTablet/Core/TabletDetector.cs" Link="Core/TabletDetector.cs" />
+    <Compile Include="../BetterTablet/Core/TabletCache.cs" Link="Core/TabletCache.cs" />
     <Compile Include="../BetterTablet/Core/TabletDevice.cs" Link="Core/TabletDevice.cs" />
     <Compile Include="../BetterTablet/Core/Hid.cs" Link="Core/Hid.cs" />
     <Compile Include="../BetterTablet/Core/Native.cs" Link="Core/Native.cs" />

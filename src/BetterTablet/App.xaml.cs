@@ -35,10 +35,6 @@ namespace BetterTablet
                 return;
             }
 
-            // Draw the settings window on the CPU: the GPU path makes the display driver allocate tens of MB that Windows
-            // keeps for the life of the process, and this small UI does not need it.
-            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-
             // No blocking full GCs while running: the input threads must never be paused for a collection.
             GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
             // Hybrid CPUs: never let Windows treat the driver as a background process (EcoQoS / E-cores).

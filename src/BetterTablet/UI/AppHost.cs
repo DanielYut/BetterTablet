@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Threading;
 using BetterTablet.Core;
 using Microsoft.Win32;
-using Forms = System.Windows.Forms;
 
 namespace BetterTablet.UI
 {
@@ -22,7 +21,7 @@ namespace BetterTablet.UI
         private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
         private readonly DispatcherTimer _measureTimer;
         private MainWindow _window;
-        private Forms.NotifyIcon _tray;
+        private TrayIcon _tray;
         private bool _exiting;
 
         /// <param name="recycled">Restarted as a fresh tray process after the window closed (not a real start).</param>
@@ -32,7 +31,11 @@ namespace BetterTablet.UI
             Vm = new MainViewModel(settings, Engine);
             Vm.Save();
             Vm.Toast += Notify;
-            Engine.TabletChanged += info => _dispatcher.BeginInvoke(() => Vm.OnTabletChanged(info));
+            Engine.TabletChanged += info => _dispatcher.BeginInvoke(() =>
+            {
+                Vm.OnTabletChanged(info);
+                if (info != null) TrimSoon();
+            });
 
             App.SetHighPriority(settings.HighPriority);
             SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
@@ -44,11 +47,12 @@ namespace BetterTablet.UI
             _measureTimer.Tick += (_, _) =>
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
-                if (_tray != null) _tray.Text = Truncate("BetterTablet - " + Engine.StatusText, 63);
+                if (_tray != null) _tray.Text = "BetterTablet - " + Engine.StatusText;
             };
             _measureTimer.Start();
 
             SetupTray();
+            TrimSoon();
 
             // One memory snapshot once things have settled (in the log, for bug reports).
             var memTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
@@ -60,14 +64,16 @@ namespace BetterTablet.UI
             if (settings.LaunchOsuOnStart && !recycled) LaunchOsu(quiet: true);
         }
 
-        private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
-
         // ---------------- window ----------------
         public void ShowWindow()
         {
             if (_exiting) return;
             if (_window == null)
             {
+                // Draw the settings window on the CPU: the GPU path makes the display driver allocate tens of MB that
+                // Windows keeps for the life of the process, and this small UI does not need it. Set here, not at
+                // startup, because it loads WPF's renderer, which a tray-only process never needs.
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 _window = new MainWindow(this);
                 _window.Closed += (_, _) => OnWindowClosed();
             }
@@ -88,11 +94,11 @@ namespace BetterTablet.UI
             {
                 Vm.S.TrayHintShown = true;
                 Vm.Save();
-                _tray?.ShowBalloonTip(2000, "BetterTablet", "驅動仍在背景執行，右鍵系統匣圖示可以結束。", Forms.ToolTipIcon.Info);
+                _tray?.ShowBalloon("BetterTablet", "驅動仍在背景執行，右鍵系統匣圖示可以結束。");
             }
             // Once WPF has drawn a window it keeps its renderer (tens of MB) for the life of the process. So when the
-            // window is closed, continue as a fresh tray-only process (≈25 MB): only once the pen has been away for a
-            // moment, never while it is in use.
+            // window is closed, continue as a fresh tray-only process (≈5 MB in Task Manager): only once the pen has
+            // been away for a moment, never while it is in use.
             _recycleTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _recycleTimer.Tick -= OnRecycleTick;
             _recycleTimer.Tick += OnRecycleTick;
@@ -120,13 +126,40 @@ namespace BetterTablet.UI
             Exit();
         }
 
+        // ---------------- memory ----------------
+        private DispatcherTimer _trimTimer;
+
+        /// <summary>
+        /// Startup (and finding a tablet) leaves garbage and touched pages the driver never needs again: a few seconds
+        /// later, while the pen is away, collect it all and hand the pages back to Windows.
+        /// </summary>
+        private void TrimSoon()
+        {
+            if (_trimTimer == null)
+            {
+                _trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _trimTimer.Tick += OnTrimTick;
+            }
+            _trimTimer.Stop();
+            _trimTimer.Start();
+        }
+
+        private void OnTrimTick(object sender, EventArgs e)
+        {
+            if (_window != null || _exiting) { _trimTimer.Stop(); return; } // the window's memory leaves with this process anyway
+            if (Engine.MsSincePen < 2000) return; // never while the pen is in use
+            _trimTimer.Stop();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            Native.TrimWorkingSet();
+        }
+
         // ---------------- notices ----------------
         /// <summary>Short notice: in the window's status line when it is open, otherwise as a tray balloon.</summary>
         public void Notify(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
             if (_window != null && _window.IsVisible) _window.ShowToast(text);
-            else _tray?.ShowBalloonTip(2500, "BetterTablet", text, Forms.ToolTipIcon.Info);
+            else _tray?.ShowBalloon("BetterTablet", text);
         }
 
         // ---------------- system events ----------------
@@ -168,31 +201,16 @@ namespace BetterTablet.UI
         // ---------------- tray ----------------
         private void SetupTray()
         {
-            var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("開啟 BetterTablet", null, (_, _) => _dispatcher.BeginInvoke(ShowWindow));
-            menu.Items.Add("開啟 osu!", null, (_, _) => _dispatcher.BeginInvoke(() => LaunchOsu(false)));
-            menu.Items.Add("重新偵測板子", null, (_, _) => Engine.Redetect());
-            var pause = new Forms.ToolStripMenuItem("暫停游標輸出") { CheckOnClick = true };
-            pause.CheckedChanged += (_, _) => Engine.PauseOutput = pause.Checked;
-            menu.Items.Add(pause);
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("結束", null, (_, _) => _dispatcher.BeginInvoke(Exit));
-
-            _tray = new Forms.NotifyIcon
+            _tray = new TrayIcon(new TrayIcon.Item[]
             {
-                Icon = MakeTrayIcon(),
-                Text = "BetterTablet",
-                Visible = true,
-                ContextMenuStrip = menu,
-            };
-            _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) _dispatcher.BeginInvoke(ShowWindow); };
-        }
-
-        /// <summary>The multi-size app icon at the tray's own size (crisp at any DPI).</summary>
-        private static System.Drawing.Icon MakeTrayIcon()
-        {
-            using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico")).Stream;
-            return new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+                new("開啟 BetterTablet", () => _dispatcher.BeginInvoke(ShowWindow)),
+                new("開啟 osu!", () => _dispatcher.BeginInvoke(() => LaunchOsu(false))),
+                new("重新偵測板子", Engine.Redetect),
+                new("暫停游標輸出", () => Engine.PauseOutput = !Engine.PauseOutput, () => Engine.PauseOutput),
+                new(null),
+                new("結束", () => _dispatcher.BeginInvoke(Exit)),
+            });
+            _tray.Activated += () => _dispatcher.BeginInvoke(ShowWindow);
         }
 
         // ---------------- exit ----------------
@@ -206,7 +224,8 @@ namespace BetterTablet.UI
             SystemEvents.PowerModeChanged -= OnPowerChanged;
             _window?.Close();
             Engine.Dispose();
-            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
+            _tray?.Dispose();
+            _tray = null;
             Application.Current.Shutdown();
         }
     }

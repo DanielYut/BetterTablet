@@ -34,10 +34,10 @@ namespace BetterTablet.Core
             try
             {
                 using var p = System.Diagnostics.Process.GetCurrentProcess();
-                var gc = GC.GetGCMemoryInfo();
+                var (privateWs, _) = Native.MemoryCounters();
                 const double MB = 1024 * 1024;
-                Write($"記憶體（{when}）：私有 {p.PrivateMemorySize64 / MB:0.0} MB · 工作集 {p.WorkingSet64 / MB:0.0} MB · " +
-                      $"GC 堆積 {gc.HeapSizeBytes / MB:0.0} MB（已提交 {gc.TotalCommittedBytes / MB:0.0} MB）· " +
+                Write($"記憶體（{when}）：工作管理員 {privateWs / MB:0.0} MB（私有工作集）· 認可 {p.PrivateMemorySize64 / MB:0.0} MB · " +
+                      $"工作集 {p.WorkingSet64 / MB:0.0} MB · GC 堆積 {GC.GetTotalMemory(false) / MB:0.0} MB · " +
                       $"GC {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)} 次，暫停合計 {GC.GetTotalPauseDuration().TotalMilliseconds:0} ms");
             }
             catch

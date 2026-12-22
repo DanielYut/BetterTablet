@@ -92,18 +92,19 @@ namespace BetterTablet.Core
                 return null;
             }
 
-            // Only tablets from known vendors are worth opening for string descriptors.
-            var vendors = TabletDetector.Configurations.SelectMany(c => c.DigitizerIdentifiers).Select(i => i.VendorID).ToHashSet();
-            devices = devices.Where(d => vendors.Contains(d.VendorId)).ToList();
-            if (devices.Count == 0)
-            {
-                error = "找不到支援的繪圖板";
-                return null;
-            }
+            // Only devices with a USB id from the tablet database are worth opening for string descriptors.
+            var cache = TabletCache.Get();
+            devices = devices.Where(d => cache.Knows(d.VendorId, d.ProductId)).ToList();
 
             var handles = new Dictionary<string, SafeFileHandle>();
             try
             {
+                if (devices.Count == 0)
+                {
+                    error = "找不到支援的繪圖板";
+                    return null;
+                }
+
                 string GetString(HidCandidate d, byte index)
                 {
                     if (!handles.TryGetValue(d.Path, out var h))
@@ -111,19 +112,54 @@ namespace BetterTablet.Core
                     return h == null ? null : Hid.GetIndexedString(h, index);
                 }
 
-                foreach (var match in TabletDetector.Match(TabletDetector.Configurations, devices, GetString))
+                // A tablet this PC has used before: no database needed.
+                bool known = false;
+                foreach (var match in TabletDetector.Match(cache.Configurations, devices, GetString))
                 {
+                    known = true;
                     var dev = TryOpen(match, out error);
                     if (dev != null) return dev;
+                }
+                if (known) return null; // it cannot be opened right now; the database would match it the same way
+
+                // Something new: look it up in the database, once per device and run.
+                List<HidCandidate> fresh;
+                lock (NotTablets) fresh = devices.Where(d => !NotTablets.Contains(d.Path)).ToList();
+                if (fresh.Count > 0)
+                {
+                    var configs = TabletDetector.Configurations;
+                    var matches = TabletDetector.Match(configs, fresh, GetString).ToList();
+                    Log.Write($"查詢板子資料庫（{configs.Count} 款，載入 {TabletDetector.LoadMs:0} ms）：" +
+                              (matches.Count > 0 ? string.Join("、", matches.Select(m => m.Config.Name).Distinct()) : "沒有符合的板子"));
+                    lock (NotTablets)
+                        foreach (var d in fresh)
+                            if (!matches.Any(m => m.Device == d)) NotTablets.Add(d.Path);
+                    foreach (var match in matches) cache.Remember(match);
+                    foreach (var match in matches)
+                    {
+                        var dev = TryOpen(match, out error);
+                        if (dev != null) return dev;
+                    }
                 }
             }
             finally
             {
                 foreach (var h in handles.Values) h?.Dispose();
+                cache.SaveIfChanged();
+                TabletDetector.ReleaseDatabase();
             }
 
             error ??= "找到繪圖板，但不在支援清單裡";
             return null;
+        }
+
+        /// <summary>Devices the database did not recognise in this run, so it is not loaded again for them every second.</summary>
+        private static readonly HashSet<string> NotTablets = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Look at every device again (after a plug/unplug, or when re-detecting by hand).</summary>
+        public static void ForgetNotTablets()
+        {
+            lock (NotTablets) NotTablets.Clear();
         }
 
         private static TabletDevice TryOpen(TabletMatch match, out string error)

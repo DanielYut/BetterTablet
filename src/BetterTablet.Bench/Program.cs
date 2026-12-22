@@ -16,6 +16,28 @@ if (args.Length > 0 && args[0] == "dump")
     return 0;
 }
 
+if (args.Length > 0 && args[0] == "mem")
+{
+    // What a cached start (only the report parser) and a full database load cost.
+    static long Managed() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); return GC.GetTotalMemory(true); }
+    static string Loaded() => string.Join("、", AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name)
+        .Where(n => n.StartsWith("OpenTabletDriver") || n.StartsWith("Newtonsoft")).OrderBy(n => n));
+    using var self = Process.GetCurrentProcess();
+    long m0 = Managed(); self.Refresh(); long p0 = self.PrivateMemorySize64;
+    var sw = Stopwatch.StartNew();
+    var parser = TabletDetector.CreateParser("OpenTabletDriver.Configurations.Parsers.Wacom.Intuos.IntuosReportParser");
+    TabletDevice.SafeParse(parser, new byte[] { 0x02, 0xE0, 0x10, 0x00, 0x10, 0x00, 0x00, 0x40, 0x00, 0x00 });
+    double parserMs = sw.Elapsed.TotalMilliseconds;
+    long m1 = Managed(); self.Refresh(); long p1 = self.PrivateMemorySize64;
+    Console.WriteLine($"只建立解析器（快取啟動）：{parserMs:0} ms，私有記憶體 +{(p1 - p0) / 1048576.0:0.0} MB；已載入 {Loaded()}");
+    sw.Restart();
+    int count = TabletDetector.Configurations.Count;
+    double loadMs = sw.Elapsed.TotalMilliseconds;
+    long m2 = Managed(); self.Refresh(); long p2 = self.PrivateMemorySize64;
+    Console.WriteLine($"板子資料庫 {count} 款：載入 {loadMs:0} ms，受管理記憶體 +{(m2 - m1) / 1048576.0:0.00} MB，私有記憶體 +{(p2 - p1) / 1048576.0:0.0} MB；已載入 {Loaded()}");
+    return 0;
+}
+
 if (args.Length > 0 && args[0] == "sweep")
 {
     Bench.SweepPrediction();
@@ -100,6 +122,52 @@ static class Tests
             bool matchedWithoutStrings = TabletDetector.Match(new[] { stringConfig }, new[] { dev }, (_, _) => null).Any(m => m.Identifier == id);
             Check($"device strings required ({stringConfig.Name})", !matchedWithoutStrings);
         }
+
+        // Tablet cache: every identifier of every tablet, through the cache file's JSON and back, must detect and
+        // drive the tablet exactly like the database entry.
+        int identifiers = 0, differ = 0;
+        foreach (var config in configs)
+            foreach (var id in config.DigitizerIdentifiers ?? new List<DeviceIdentifier>())
+            {
+                identifiers++;
+                var json = System.Text.Json.JsonSerializer.Serialize(CachedTablet.From(config, id));
+                var back = System.Text.Json.JsonSerializer.Deserialize<CachedTablet>(json).ToConfiguration();
+                if (!SameForDriver(config, id, back, back.DigitizerIdentifiers[0]) && differ++ < 3)
+                    Console.WriteLine($"  cache differs: {config.Name} ({id.VendorID:X4}:{id.ProductID:X4})");
+            }
+        Check($"tablet cache reproduces all {identifiers} identifiers", differ == 0);
+
+        var cache = TabletCache.FromDatabase(configs);
+        Check("cache knows the database's USB ids only", cache.Knows(0x056A, 0x030E) && !cache.Knows(0x1234, 0x5678));
+        var penMatch = matches.First(m => m.Device == pen);
+        cache.Remember(penMatch);
+        cache.Remember(penMatch);
+        var cached = TabletDetector.Match(cache.Configurations, new[] { aux, other, pen }, (_, _) => null).ToList();
+        Check("cached tablet remembered once", cache.Tablets.Count == 1);
+        Check("cached CTL-480 found on its pen interface only", cached.Count == 1 && cached[0].Device == pen);
+        Check("cached CTL-480 same as database", cached.Count == 1 &&
+              SameForDriver(penMatch.Config, penMatch.Identifier, cached[0].Config, cached[0].Identifier));
+    }
+
+    /// <summary>Everything detection, initialisation and the driver read from a configuration + identifier.</summary>
+    private static bool SameForDriver(TabletConfiguration a, DeviceIdentifier ia, TabletConfiguration b, DeviceIdentifier ib)
+    {
+        static bool SameDict<TK, TV>(Dictionary<TK, TV> x, Dictionary<TK, TV> y) =>
+            (x?.Count ?? 0) == (y?.Count ?? 0) && (x == null || x.All(kv => y != null && y.TryGetValue(kv.Key, out var v) && Equals(v, kv.Value)));
+        static bool SameReports(List<byte[]> x, List<byte[]> y)
+        {
+            var xs = x?.Where(r => r is { Length: > 0 }).ToList() ?? new();
+            var ys = y?.Where(r => r is { Length: > 0 }).ToList() ?? new();
+            return xs.Count == ys.Count && xs.Zip(ys).All(p => p.First.SequenceEqual(p.Second));
+        }
+        return TabletInfo.FromConfig(a, ia) == TabletInfo.FromConfig(b, ib)
+            && ia.VendorID == ib.VendorID && ia.ProductID == ib.ProductID
+            && ia.InputReportLength == ib.InputReportLength && ia.OutputReportLength == ib.OutputReportLength
+            && ia.FeatureReportLength == ib.FeatureReportLength
+            && SameDict(ia.Attributes, ib.Attributes) && SameDict(a.Attributes, b.Attributes)
+            && SameDict(ia.DeviceStrings, ib.DeviceStrings)
+            && (ia.InitializationStrings ?? new List<byte>()).SequenceEqual(ib.InitializationStrings ?? new List<byte>())
+            && SameReports(ia.FeatureInitReport, ib.FeatureInitReport) && SameReports(ia.OutputInitReport, ib.OutputInitReport);
     }
 
     // ---------------- report parsing through OpenTabletDriver's parsers ----------------

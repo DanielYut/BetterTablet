@@ -84,6 +84,35 @@ namespace BetterTablet.Core
         [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
 
+        [DllImport("kernel32.dll", EntryPoint = "K32EmptyWorkingSet")]
+        private static extern bool EmptyWorkingSet(IntPtr process);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_MEMORY_COUNTERS_EX2
+        {
+            public uint cb, PageFaultCount;
+            public nuint PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+                         QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage,
+                         PrivateUsage, PrivateWorkingSetSize;
+            public ulong SharedCommitUsage;
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "K32GetProcessMemoryInfo")]
+        private static extern bool GetProcessMemoryInfo(IntPtr process, ref PROCESS_MEMORY_COUNTERS_EX2 counters, uint size);
+
+        /// <summary>
+        /// Give pages back to Windows that only startup touched (database, JSON, JIT). Whatever the driver still uses
+        /// comes back on first touch, so this is done once after startup, while the pen is away.
+        /// </summary>
+        public static void TrimWorkingSet() => EmptyWorkingSet(GetCurrentProcess());
+
+        /// <summary>Private working set (what Task Manager shows as memory) and commit charge, in bytes; 0 where unknown.</summary>
+        public static (long PrivateWorkingSet, long Commit) MemoryCounters()
+        {
+            var c = new PROCESS_MEMORY_COUNTERS_EX2 { cb = (uint)Marshal.SizeOf<PROCESS_MEMORY_COUNTERS_EX2>() };
+            return GetProcessMemoryInfo(GetCurrentProcess(), ref c, c.cb) ? ((long)c.PrivateWorkingSetSize, (long)c.PrivateUsage) : (0, 0);
+        }
+
         /// <summary>Always run at full speed (HighQoS) and keep timer precision even when our window is hidden.</summary>
         public static bool DisableProcessThrottling()
         {
