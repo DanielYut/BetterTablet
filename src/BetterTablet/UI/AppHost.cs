@@ -158,8 +158,8 @@ namespace BetterTablet.UI
                     if (song != null) LookUpStars(song);
                 }
             }
-            if (_song != null) _discord.Update(true, _stars is float s ? $"{_song} {s:0.00}★" : _song, tablet.Name);
-            else _discord.Update(true, tablet.Name, null);
+            // Tablet on the first line, the map (if one is being played) under it.
+            _discord.Update(true, tablet.Name, _song == null ? null : _stars is float s ? $"{_song} {s:0.00}★" : _song);
         }
 
         /// <summary>The map's star rating from osu!.db, off the UI thread (a few ms).</summary>
