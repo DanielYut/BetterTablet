@@ -10,7 +10,6 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BetterTablet.Core;
 using Forms = System.Windows.Forms;
@@ -73,7 +72,6 @@ namespace BetterTablet.UI
 
             SetupTray();
             SourceInitialized += (_, _) => UseDarkTitleBar();
-            Icon = MakeIconImage();
             RefreshChecks();
 
             if (note != null)
@@ -161,6 +159,24 @@ namespace BetterTablet.UI
             var monitors = DisplayMapControl.Monitors;
             _vm.RefreshPcChecks(monitors);
             _vm.RefreshOsuChecks(monitors);
+            ScanDrivers();
+        }
+
+        private bool _scanningDrivers;
+
+        /// <summary>Listing every process takes a few ms: do it off the UI thread so the live pen view never stutters.</summary>
+        private async void ScanDrivers()
+        {
+            if (_scanningDrivers) return;
+            _scanningDrivers = true;
+            try
+            {
+                var found = await System.Threading.Tasks.Task.Run(DriverConflicts.FindRunning);
+                if (_vm.SetDriverConflicts(found))
+                    _vm.RefreshPcChecks(DisplayMapControl.Monitors);
+            }
+            catch (Exception ex) { Log.Write("掃描其他驅動失敗：" + ex.Message); }
+            finally { _scanningDrivers = false; }
         }
 
         private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
@@ -379,34 +395,11 @@ namespace BetterTablet.UI
             DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));     // caption colour (Win11)
         }
 
-        private static System.Drawing.Bitmap DrawLogo(int size)
-        {
-            var bmp = new System.Drawing.Bitmap(size, size);
-            using var g = System.Drawing.Graphics.FromImage(bmp);
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var pink = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0xFF, 0x66, 0xAA));
-            g.FillEllipse(pink, 1, 1, size - 2, size - 2);
-            using var ring = new System.Drawing.Pen(System.Drawing.Color.FromArgb(0x14, 0x14, 0x1B), size / 10f);
-            float r = size * 0.22f;
-            g.DrawEllipse(ring, size / 2f - r, size / 2f - r, r * 2, r * 2);
-            return bmp;
-        }
-
+        /// <summary>The multi-size app icon at the tray's own size (crisp at any DPI).</summary>
         private static System.Drawing.Icon MakeTrayIcon()
         {
-            using var bmp = DrawLogo(32);
-            return System.Drawing.Icon.FromHandle(bmp.GetHicon());
+            using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico")).Stream;
+            return new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
         }
-
-        private static ImageSource MakeIconImage()
-        {
-            using var bmp = DrawLogo(64);
-            var h = bmp.GetHbitmap();
-            try { return Imaging.CreateBitmapSourceFromHBitmap(h, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); }
-            finally { DeleteObject(h); }
-        }
-
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteObject(IntPtr h);
     }
 }

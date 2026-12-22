@@ -35,7 +35,12 @@ namespace BetterTablet
                 MessageBox.Show(ex.Exception.Message, "BetterTablet 錯誤", MessageBoxButton.OK, MessageBoxImage.Error);
                 ex.Handled = true;
             };
-            AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Write("未處理的例外：" + ex.ExceptionObject);
+            AppDomain.CurrentDomain.UnhandledException += (_, ex) =>
+            {
+                Engine.EmergencyRelease(); // never leave a mouse button or key stuck down
+                Log.Write("未處理的例外：" + ex.ExceptionObject);
+            };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Engine.EmergencyRelease();
             TaskScheduler.UnobservedTaskException += (_, ex) => { Log.Write("背景工作例外：" + ex.Exception); ex.SetObserved(); };
 
             var cpu = Native.Cpu;

@@ -74,7 +74,47 @@ namespace BetterTablet.Core
             set { lock (_lock) { _pause = value; if (value) { ReleaseAll(); Flush(); } } }
         }
 
-        private readonly record struct Binding(ButtonAction Action, ushort Vk, ushort Scan);
+        private readonly record struct Binding(ButtonAction Action, ushort Vk, ushort Scan, int Slot);
+
+        // What we are holding down right now, kept statically so a crash handler can still release it
+        // (otherwise Windows would keep e.g. the left button pressed after a crash).
+        private static int s_heldMouse;                    // bit 0 left, 1 right, 2 middle
+        private static readonly int[] s_heldKeys = new int[3]; // virtual-key per binding slot (tip, pen1, pen2)
+
+        /// <summary>Release every button and key BetterTablet is holding. Safe to call from any thread, even while crashing.</summary>
+        public static void EmergencyRelease()
+        {
+            try
+            {
+                var inputs = stackalloc Native.INPUT[6];
+                int n = 0;
+                int mouse = Interlocked.Exchange(ref s_heldMouse, 0);
+                if ((mouse & 1) != 0) inputs[n++] = MouseInput(Native.MOUSEEVENTF_LEFTUP);
+                if ((mouse & 2) != 0) inputs[n++] = MouseInput(Native.MOUSEEVENTF_RIGHTUP);
+                if ((mouse & 4) != 0) inputs[n++] = MouseInput(Native.MOUSEEVENTF_MIDDLEUP);
+                for (int i = 0; i < s_heldKeys.Length; i++)
+                {
+                    int vk = Interlocked.Exchange(ref s_heldKeys[i], 0);
+                    if (vk == 0) continue;
+                    var key = new Native.INPUT { type = Native.INPUT_KEYBOARD };
+                    key.u.ki.wVk = (ushort)vk;
+                    key.u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+                    inputs[n++] = key;
+                }
+                if (n > 0) Native.SendInput((uint)n, inputs, sizeof(Native.INPUT));
+            }
+            catch
+            {
+                // last-chance path: never throw
+            }
+        }
+
+        private static Native.INPUT MouseInput(uint flags)
+        {
+            var input = new Native.INPUT { type = Native.INPUT_MOUSE };
+            input.u.mi.dwFlags = flags;
+            return input;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static double NowMs() => Stopwatch.GetTimestamp() * MsPerTick;
@@ -117,9 +157,9 @@ namespace BetterTablet.Core
                 _tipFraction = Math.Clamp(s.Bindings.TipThresholdPercent, 0, 100) / 100.0;
                 RecomputeTipLocked();
 
-                var tip = ToBinding(s.Bindings.Tip);
-                var pen1 = ToBinding(s.Bindings.Pen1);
-                var pen2 = ToBinding(s.Bindings.Pen2);
+                var tip = ToBinding(s.Bindings.Tip, 0);
+                var pen1 = ToBinding(s.Bindings.Pen1, 1);
+                var pen2 = ToBinding(s.Bindings.Pen2, 2);
                 if (tip != _tip || pen1 != _pen1 || pen2 != _pen2)
                 {
                     // Only when the bindings themselves change: releasing on every setting change would
@@ -159,17 +199,17 @@ namespace BetterTablet.Core
             _lastNx = _lastNy = -1;
         }
 
-        private static Binding ToBinding(ButtonBinding b)
+        private static Binding ToBinding(ButtonBinding b, int slot)
         {
             var action = b?.Action ?? ButtonAction.None;
             if (action != ButtonAction.Key)
-                return new Binding(action, 0, 0);
+                return new Binding(action, 0, 0, slot);
             if (Enum.TryParse<System.Windows.Input.Key>(b.Key, true, out var key) && key != System.Windows.Input.Key.None)
             {
                 ushort vk = (ushort)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
-                return new Binding(action, vk, (ushort)Native.MapVirtualKeyW(vk, 0));
+                return new Binding(action, vk, (ushort)Native.MapVirtualKeyW(vk, 0), slot);
             }
-            return new Binding(ButtonAction.None, 0, 0);
+            return new Binding(ButtonAction.None, 0, 0, slot);
         }
 
         public TabletMeasurement GetMeasurement()
@@ -527,25 +567,39 @@ namespace BetterTablet.Core
                 case ButtonAction.LeftClick:
                     input.type = Native.INPUT_MOUSE;
                     input.u.mi.dwFlags = down ? Native.MOUSEEVENTF_LEFTDOWN : Native.MOUSEEVENTF_LEFTUP;
+                    TrackMouse(1, down);
                     break;
                 case ButtonAction.RightClick:
                     input.type = Native.INPUT_MOUSE;
                     input.u.mi.dwFlags = down ? Native.MOUSEEVENTF_RIGHTDOWN : Native.MOUSEEVENTF_RIGHTUP;
+                    TrackMouse(2, down);
                     break;
                 case ButtonAction.MiddleClick:
                     input.type = Native.INPUT_MOUSE;
                     input.u.mi.dwFlags = down ? Native.MOUSEEVENTF_MIDDLEDOWN : Native.MOUSEEVENTF_MIDDLEUP;
+                    TrackMouse(4, down);
                     break;
                 case ButtonAction.Key:
                     input.type = Native.INPUT_KEYBOARD;
                     input.u.ki.wVk = b.Vk;
                     input.u.ki.wScan = b.Scan;
                     input.u.ki.dwFlags = down ? 0 : Native.KEYEVENTF_KEYUP;
+                    Volatile.Write(ref s_heldKeys[b.Slot], down ? b.Vk : 0);
                     break;
                 default:
                     return;
             }
             _batchCount++;
+        }
+
+        private static void TrackMouse(int bit, bool down)
+        {
+            int seen, next;
+            do
+            {
+                seen = Volatile.Read(ref s_heldMouse);
+                next = down ? seen | bit : seen & ~bit;
+            } while (Interlocked.CompareExchange(ref s_heldMouse, next, seen) != seen);
         }
 
         private void Flush()

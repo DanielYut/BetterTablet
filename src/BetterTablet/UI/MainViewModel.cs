@@ -486,10 +486,29 @@ namespace BetterTablet.UI
         // =====================================================================================
         public List<CheckItem> PcChecks { get; private set; } = new();
         private string _pcKey;
+        private List<string> _conflicts = new();
+
+        /// <summary>Store the other tablet drivers found running (scanned off the UI thread). Returns true when it changed.</summary>
+        public bool SetDriverConflicts(List<string> names)
+        {
+            if (names.SequenceEqual(_conflicts)) return false;
+            var added = names.Except(_conflicts).ToList();
+            _conflicts = names;
+            if (names.Count > 0) Log.Write("偵測到其他板子驅動：" + string.Join("、", names));
+            if (added.Count > 0) Toast?.Invoke($"{string.Join("、", added)} 正在執行，會跟 BetterTablet 搶游標");
+            return true;
+        }
 
         public void RefreshPcChecks(IList<MonitorInfo> monitors)
         {
             var list = new List<CheckItem>();
+            if (_conflicts.Count > 0)
+                list.Add(new CheckItem
+                {
+                    Label = "其他板子驅動正在執行",
+                    Value = string.Join("、", _conflicts) + "：兩個驅動會搶游標、點擊重複。請在它的設定裡停用，或從「服務」停止它",
+                    Level = CheckLevel.Bad,
+                });
             var cpu = Native.Cpu;
             list.Add(new CheckItem
             {

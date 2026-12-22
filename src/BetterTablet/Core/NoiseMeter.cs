@@ -14,6 +14,8 @@ namespace BetterTablet.Core
         /// <summary>Reports moving more than this (mm per report) are not "still" enough to measure noise.</summary>
         public double StillStepMm = 0.1;
         public int ReadySamples = 200;
+        /// <summary>Reports right after the pen enters range are still settling: skip them.</summary>
+        public int SettleReports = 4;
 
         private Vector2 _p1, _p2;
         private int _run;
@@ -36,7 +38,7 @@ namespace BetterTablet.Core
 
         public void Add(Vector2 p)
         {
-            if (_run >= 2 && (p - _p1).LengthSquared() < StillStepMm * StillStepMm)
+            if (_run >= 2 + SettleReports && (p - _p1).LengthSquared() < StillStepMm * StillStepMm)
             {
                 Vector2 d2 = p - 2 * _p1 + _p2;
                 double v = (d2.X * (double)d2.X + d2.Y * (double)d2.Y) / 12.0; // two axes, 6σ² each

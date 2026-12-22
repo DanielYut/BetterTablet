@@ -56,7 +56,7 @@ namespace BetterTablet.Core
 
         public TabletInfo Info { get; }
         public bool SmallQueue { get; }
-        /// <summary>The most recent raw report (for diagnostics).</summary>
+        /// <summary>The most recent raw report (for diagnostics; overwritten by the next read).</summary>
         public byte[] LastReport { get; private set; }
 
         private TabletDevice(SafeFileHandle handle, TabletMatch match, IReportParser<IDeviceReport> parser, bool smallQueue)
@@ -195,9 +195,9 @@ namespace BetterTablet.Core
                 if (!Hid.ReadFile(_handle, p, _buffer.Length, out n, IntPtr.Zero))
                     throw new IOException("HID 讀取失敗（錯誤碼 " + Marshal.GetLastWin32Error() + "）");
             }
-            // Parsers may keep a reference to the array, so each report gets its own copy (tiny, short-lived).
-            var data = new byte[n];
-            Buffer.BlockCopy(_buffer, 0, data, 0, n);
+            // The parsed report is fully consumed (Classify) before the next read, so the pinned read buffer can be
+            // handed to the parser directly: no per-report copy.
+            var data = n == _buffer.Length ? _buffer : _buffer.AsSpan(0, n).ToArray();
             LastReport = data;
             return Classify(SafeParse(_parser, data), out report);
         }
