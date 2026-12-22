@@ -49,8 +49,7 @@ namespace BetterTablet.UI
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
                 if (_tray != null) _tray.Text = "BetterTablet - " + Engine.StatusText;
-                var tablet = Engine.Tablet;
-                _discord.Update(Vm.S.DiscordPresence && tablet != null, tablet?.Name, "手感：" + Vm.PresetName);
+                UpdateDiscord();
             };
             _measureTimer.Start();
 
@@ -127,6 +126,35 @@ namespace BetterTablet.UI
             }
             Log.Write("設定視窗已關閉：改用新的背景程序以釋放介面記憶體");
             Exit();
+        }
+
+        // ---------------- Discord ----------------
+        private int _discordTick;
+        private string _song;
+        private long _songSince;
+
+        /// <summary>The tablet, plus the map being played in osu! (checked every 2 s, only while the status is on).</summary>
+        private void UpdateDiscord()
+        {
+            var tablet = Engine.Tablet;
+            bool on = Vm.S.DiscordPresence && tablet != null;
+            if (!on)
+            {
+                _discord.Update(false, null, null);
+                _song = null;
+                return;
+            }
+            if (_discordTick++ % 4 == 0)
+            {
+                var song = OsuConfig.NowPlaying();
+                if (song != _song)
+                {
+                    _song = song;
+                    _songSince = song != null ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : 0;
+                }
+            }
+            if (_song != null) _discord.Update(true, _song, tablet.Name, _songSince);
+            else _discord.Update(true, tablet.Name, null);
         }
 
         // ---------------- memory ----------------

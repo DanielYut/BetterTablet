@@ -314,7 +314,7 @@
                         <StackPanel>
                             <CheckBox Content="開機時自動啟動（縮在系統匣）" IsChecked="{Binding Autostart}"/>
                             <CheckBox Content="啟動時一併開啟 osu!" IsChecked="{Binding LaunchOsuOnStart}"/>
-                            <CheckBox Content="在 Discord 狀態顯示板子與手感" IsChecked="{Binding DiscordPresence}"
+                            <CheckBox Content="在 Discord 狀態顯示板子與正在打的歌" IsChecked="{Binding DiscordPresence}"
                                       Visibility="{Binding DiscordAvailable, Converter={StaticResource BoolVis}}"/>
                         </StackPanel>
                     </Border>

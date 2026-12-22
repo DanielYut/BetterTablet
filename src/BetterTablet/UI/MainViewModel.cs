@@ -478,16 +478,6 @@ namespace BetterTablet.UI
         public bool LaunchOsuOnStart { get => S.LaunchOsuOnStart; set { S.LaunchOsuOnStart = value; Changed(); } }
         public bool DiscordPresence { get => S.DiscordPresence; set { S.DiscordPresence = value; Changed(); } }
         public bool DiscordAvailable => Core.DiscordPresence.Available;
-
-        /// <summary>The feel's name as the main page shows it.</summary>
-        public string PresetName => ActivePreset switch
-        {
-            "raw" => "原始",
-            "stable" => "穩定",
-            "balanced" => "平衡",
-            "fast" => "極速",
-            _ => "自訂",
-        };
         public bool Autostart
         {
             get => Core.Autostart.IsEnabled;

@@ -35,6 +35,44 @@ namespace BetterTablet.Core
             return p.Length > 0;
         }
 
+        private static Process s_osu;
+
+        /// <summary>
+        /// The map being played, from osu!'s window title ("osu!  - Artist - Title [Difficulty]" while playing, just
+        /// "osu!" in the menus). Only the title Windows shows in the taskbar: osu! itself is never read or touched.
+        /// Null when osu! is not running or nothing is being played.
+        /// </summary>
+        public static string NowPlaying()
+        {
+            try
+            {
+                if (s_osu == null || s_osu.HasExited)
+                {
+                    s_osu?.Dispose();
+                    s_osu = null;
+                    var all = Process.GetProcessesByName("osu!");
+                    for (int i = 1; i < all.Length; i++) all[i].Dispose();
+                    if (all.Length == 0) return null;
+                    s_osu = all[0];
+                }
+                s_osu.Refresh();
+                return ParseTitle(s_osu.MainWindowTitle);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static string ParseTitle(string title)
+        {
+            if (string.IsNullOrEmpty(title) || !title.StartsWith("osu!", StringComparison.OrdinalIgnoreCase)) return null;
+            int sep = title.IndexOf(" - ", StringComparison.Ordinal);
+            if (sep < 0) return null;
+            var map = title[(sep + 3)..].Trim();
+            return map.Length > 0 ? map : null;
+        }
+
         public static string FindConfig(string osuExePath)
         {
             string dir = !string.IsNullOrEmpty(osuExePath) && File.Exists(osuExePath)
