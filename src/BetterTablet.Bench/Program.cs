@@ -38,6 +38,19 @@ if (args.Length > 0 && args[0] == "mem")
     return 0;
 }
 
+if (args.Length > 0 && args[0] == "osudb")
+{
+    // Reads a real osu!.db: every entry must parse, and the star ratings must look sane.
+    var path = args.Length > 1 ? args[1] : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu!", "osu!.db");
+    var sw = Stopwatch.StartNew();
+    var all = OsuDb.Read(path).ToList();
+    Console.WriteLine($"osu!.db：{all.Count} 張圖，{sw.ElapsedMilliseconds} ms");
+    foreach (var e in all.Take(4).Concat(all.TakeLast(3)))
+        Console.WriteLine($"  {e.Key}  mode {e.Mode}  {e.Stars:0.00}★");
+    Console.WriteLine($"  星數合理（0–15）：{all.Count(e => e.Stars > 0 && e.Stars < 15)}/{all.Count}");
+    return 0;
+}
+
 if (args.Length > 0 && args[0] == "sweep")
 {
     Bench.SweepPrediction();

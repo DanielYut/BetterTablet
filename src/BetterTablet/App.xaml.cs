@@ -60,7 +60,11 @@ namespace BetterTablet
                       $" · 高精度計時器 {(Native.HighResTimerSupported ? "可用" : "不可用")}");
 
             bool minimized = Array.Exists(e.Args, a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-            _host = new UI.AppHost(showWindow: !minimized, recycled: after >= 0);
+            // Started when? Kept across the restart after the window closes, so Discord's elapsed time does not reset.
+            int sinceArg = Array.FindIndex(e.Args, a => a.Equals("--since", StringComparison.OrdinalIgnoreCase));
+            long since = sinceArg >= 0 && sinceArg + 1 < e.Args.Length && long.TryParse(e.Args[sinceArg + 1], out long s) && s > 0
+                ? s : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            _host = new UI.AppHost(showWindow: !minimized, recycled: after >= 0, startedUnix: since);
 
             // Starting BetterTablet again while it runs (e.g. from the Start menu) just brings its window up.
             ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(_host.ShowWindow), null, -1, false);

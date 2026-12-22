@@ -24,30 +24,29 @@ namespace BetterTablet.Core
 
         private readonly AutoResetEvent _wake = new(false);
         private readonly Thread _thread;
-        private readonly long _startUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        private readonly long _startUnix;
         private readonly object _gate = new();
         private string _details, _state;
-        private long _since;
         private bool _dirty = true, _enabled, _running = true;
         private NamedPipeClientStream _pipe;
 
-        public DiscordPresence()
+        /// <param name="startUnix">What the elapsed time counts from: when BetterTablet was started.</param>
+        public DiscordPresence(long startUnix)
         {
+            _startUnix = startUnix;
             _thread = new Thread(Run) { IsBackground = true, Name = "BetterTablet Discord", Priority = ThreadPriority.BelowNormal };
             _thread.Start();
         }
 
         /// <summary>Show (or with <paramref name="enabled"/> false, clear) the status. Cheap: only changes are sent.</summary>
-        /// <param name="since">Start of the elapsed-time counter (unix seconds); 0 = since BetterTablet started.</param>
-        public void Update(bool enabled, string details, string state, long since = 0)
+        public void Update(bool enabled, string details, string state)
         {
             lock (_gate)
             {
-                if (enabled == _enabled && details == _details && state == _state && since == _since) return;
+                if (enabled == _enabled && details == _details && state == _state) return;
                 _enabled = enabled;
                 _details = details;
                 _state = state;
-                _since = since;
                 _dirty = true;
             }
             _wake.Set();
@@ -59,10 +58,9 @@ namespace BetterTablet.Core
             {
                 bool enabled, dirty;
                 string details, state;
-                long since;
                 lock (_gate)
                 {
-                    enabled = _enabled; details = _details; state = _state; since = _since; dirty = _dirty;
+                    enabled = _enabled; details = _details; state = _state; dirty = _dirty;
                     _dirty = false;
                 }
 
@@ -77,7 +75,7 @@ namespace BetterTablet.Core
                         if (Connect()) dirty = true;
                         else { _wake.WaitOne(RetryDelay); lock (_gate) _dirty = true; continue; }
                     }
-                    if (enabled && dirty) SetActivity(details, state, since > 0 ? since : _startUnix);
+                    if (enabled && dirty) SetActivity(details, state);
                 }
                 catch (Exception)
                 {
@@ -120,12 +118,12 @@ namespace BetterTablet.Core
             return false;
         }
 
-        private void SetActivity(string details, string state, long since)
+        private void SetActivity(string details, string state)
         {
             var activity = new JsonObject
             {
                 ["details"] = Clip(details),
-                ["timestamps"] = new JsonObject { ["start"] = since },
+                ["timestamps"] = new JsonObject { ["start"] = _startUnix },
                 ["buttons"] = new JsonArray(new JsonObject
                 {
                     ["label"] = "下載 BetterTablet",

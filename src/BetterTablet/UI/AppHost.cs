@@ -22,12 +22,16 @@ namespace BetterTablet.UI
         private readonly DispatcherTimer _measureTimer;
         private MainWindow _window;
         private TrayIcon _tray;
-        private readonly DiscordPresence _discord = new();
+        private readonly DiscordPresence _discord;
+        private readonly long _startedUnix;
         private bool _exiting;
 
         /// <param name="recycled">Restarted as a fresh tray process after the window closed (not a real start).</param>
-        public AppHost(bool showWindow, bool recycled = false)
+        /// <param name="startedUnix">When BetterTablet was first started (survives the restart after the window closes).</param>
+        public AppHost(bool showWindow, bool recycled, long startedUnix)
         {
+            _startedUnix = startedUnix;
+            _discord = new DiscordPresence(startedUnix);
             var settings = AppSettings.Load(out var note);
             Vm = new MainViewModel(settings, Engine);
             Vm.Save();
@@ -117,7 +121,7 @@ namespace BetterTablet.UI
             try
             {
                 var exe = Environment.ProcessPath;
-                Process.Start(new ProcessStartInfo(exe, $"--minimized --after {Environment.ProcessId}") { UseShellExecute = false });
+                Process.Start(new ProcessStartInfo(exe, $"--minimized --after {Environment.ProcessId} --since {_startedUnix}") { UseShellExecute = false });
             }
             catch (Exception ex)
             {
@@ -131,7 +135,7 @@ namespace BetterTablet.UI
         // ---------------- Discord ----------------
         private int _discordTick;
         private string _song;
-        private long _songSince;
+        private float? _stars;
 
         /// <summary>The tablet, plus the map being played in osu! (checked every 2 s, only while the status is on).</summary>
         private void UpdateDiscord()
@@ -150,11 +154,25 @@ namespace BetterTablet.UI
                 if (song != _song)
                 {
                     _song = song;
-                    _songSince = song != null ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : 0;
+                    _stars = null;
+                    if (song != null) LookUpStars(song);
                 }
             }
-            if (_song != null) _discord.Update(true, _song, tablet.Name, _songSince);
+            if (_song != null) _discord.Update(true, _stars is float s ? $"{_song} {s:0.00}★" : _song, tablet.Name);
             else _discord.Update(true, tablet.Name, null);
+        }
+
+        /// <summary>The map's star rating from osu!.db, off the UI thread (a few ms).</summary>
+        private void LookUpStars(string song)
+        {
+            var exe = File.Exists(Vm.S.OsuPath) ? Vm.S.OsuPath : AppSettings.DefaultOsuPath();
+            if (string.IsNullOrEmpty(exe)) return;
+            var folder = Path.GetDirectoryName(exe);
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var stars = OsuDb.FindStars(folder, song);
+                _dispatcher.BeginInvoke(() => { if (_song == song) _stars = stars; });
+            });
         }
 
         // ---------------- memory ----------------
