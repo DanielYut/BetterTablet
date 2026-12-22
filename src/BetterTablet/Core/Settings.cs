@@ -137,6 +137,8 @@ namespace BetterTablet.Core
         public bool HighPriority { get; set; } = true;
         public bool MinimizeToTray { get; set; } = true;
         public bool LaunchOsuOnStart { get; set; }
+        /// <summary>Show the tablet and feel as a Discord status (opt-in).</summary>
+        public bool DiscordPresence { get; set; }
         /// <summary>The "still running in the tray" balloon was shown once already.</summary>
         public bool TrayHintShown { get; set; }
         public string OsuPath { get; set; } = "";
@@ -215,7 +217,10 @@ namespace BetterTablet.Core
             }
             catch (Exception e)
             {
-                note = "設定檔讀取失敗，已使用預設值：" + e.Message;
+                // Keep the unreadable file: the defaults are saved over settings.json right after this.
+                string kept = FilePath + ".broken";
+                try { File.Copy(FilePath, kept, true); } catch { kept = null; }
+                note = "設定檔讀取失敗，已使用預設值" + (kept != null ? "（原檔保留為 settings.json.broken）" : "") + "：" + e.Message;
                 Log.Write(note);
                 return new AppSettings { Version = CurrentVersion };
             }

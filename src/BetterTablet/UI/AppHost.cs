@@ -22,6 +22,7 @@ namespace BetterTablet.UI
         private readonly DispatcherTimer _measureTimer;
         private MainWindow _window;
         private TrayIcon _tray;
+        private readonly DiscordPresence _discord = new();
         private bool _exiting;
 
         /// <param name="recycled">Restarted as a fresh tray process after the window closed (not a real start).</param>
@@ -48,6 +49,8 @@ namespace BetterTablet.UI
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
                 if (_tray != null) _tray.Text = "BetterTablet - " + Engine.StatusText;
+                var tablet = Engine.Tablet;
+                _discord.Update(Vm.S.DiscordPresence && tablet != null, tablet?.Name, "手感：" + Vm.PresetName);
             };
             _measureTimer.Start();
 
@@ -225,6 +228,7 @@ namespace BetterTablet.UI
             _window?.Close();
             Engine.Dispose();
             _tray?.Dispose();
+            _discord.Dispose();
             _tray = null;
             Application.Current.Shutdown();
         }
