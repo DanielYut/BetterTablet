@@ -1,0 +1,618 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
+using BetterTablet.Core;
+
+namespace BetterTablet.UI
+{
+    public sealed record ActionOption(ButtonAction Value, string Label) { public override string ToString() => Label; }
+
+    public sealed class MainViewModel : INotifyPropertyChanged
+    {
+        public AppSettings S { get; }
+        private readonly Engine _engine;
+        private readonly DispatcherTimer _saveTimer;
+        private bool _suppress, _retunePending, _sessionTuned, _tuneInfoDirty;
+        private TabletMeasurement _measure;
+        private string _layout;
+
+        public event PropertyChangedEventHandler PropertyChanged;
+        public event Action AreaChanged;
+        /// <summary>Short user-facing notices (profile switched, auto-tuned, …).</summary>
+        public event Action<string> Toast;
+
+        public static IReadOnlyList<ActionOption> ActionOptions { get; } = new[]
+        {
+            new ActionOption(ButtonAction.None, "無"),
+            new ActionOption(ButtonAction.LeftClick, "滑鼠左鍵"),
+            new ActionOption(ButtonAction.RightClick, "滑鼠右鍵"),
+            new ActionOption(ButtonAction.MiddleClick, "滑鼠中鍵"),
+            new ActionOption(ButtonAction.Key, "鍵盤按鍵"),
+        };
+
+        public MainViewModel(AppSettings settings, Engine engine)
+        {
+            S = settings;
+            _engine = engine;
+            _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _saveTimer.Tick += (_, _) =>
+            {
+                _saveTimer.Stop();
+                if (_retunePending) Retune();
+                if (_tuneInfoDirty) RefreshTuneInfo();
+                Save();
+            };
+            UseMonitorLayout(Native.GetMonitors(), startup: true);
+            _engine.Apply(S);
+            RefreshTuneInfo();
+        }
+
+        public void Save()
+        {
+            try { S.Save(); }
+            catch (Exception e) { Log.Write("儲存設定失敗：" + e.Message); }
+        }
+
+        private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+        private void Changed([CallerMemberName] string name = null)
+        {
+            Notify(name);
+            if (_suppress) return;
+            _engine.Apply(S);
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
+
+        /// <summary>Raise change notifications for everything (after bulk edits).</summary>
+        public void RefreshAll()
+        {
+            _suppress = true;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+            _suppress = false;
+            _engine.Apply(S);
+            _saveTimer.Stop(); _saveTimer.Start();
+            AreaChanged?.Invoke();
+        }
+
+        private static double R(double v, int digits = 3) => Math.Round(v, digits);
+
+        // =====================================================================================
+        //  Tablet and its profile
+        // =====================================================================================
+        public TabletInfo Tablet { get; private set; }
+
+        public string TabletName => Tablet?.Name ?? (S.LastTablet != null ? S.LastTablet + "（未連線）" : "尚未偵測到板子");
+        public string HeaderSubtitle => "osu! 專用低延遲繪圖板驅動 · " + TabletName;
+        public double TabletWidthMm => Tablet?.WidthMm ?? (S.ActiveProfile?.WidthMm > 0 ? S.ActiveProfile.WidthMm : 152);
+        public double TabletHeightMm => Tablet?.HeightMm ?? (S.ActiveProfile?.HeightMm > 0 ? S.ActiveProfile.HeightMm : 95);
+
+        /// <summary>Called on the UI thread when the engine connects a tablet (or loses it: null).</summary>
+        public void OnTabletChanged(TabletInfo info)
+        {
+            Tablet = info;
+            if (info != null)
+            {
+                bool switching = info.Name != S.LastTablet;
+                bool created = S.SwitchTablet(info);
+                _measure = default;
+                if (switching || created) _sessionTuned = false;
+                if (created)
+                {
+                    S.Filter.CopyFrom(Recommendation());
+                    S.Filter.AutoTuned = true;
+                    Toast?.Invoke($"偵測到新板子 {info.Name}：已建立專屬設定並自動最佳化");
+                }
+                else if (switching)
+                {
+                    Toast?.Invoke($"偵測到 {info.Name}：已切換到它的專屬設定");
+                }
+                ClampAreaToTablet();
+                RefreshAll();
+            }
+            else
+            {
+                Notify(nameof(TabletName));
+                Notify(nameof(HeaderSubtitle));
+            }
+            RefreshTuneInfo();
+        }
+
+        /// <summary>A profile made on another tablet (or before detection) may not fit this one.</summary>
+        private void ClampAreaToTablet()
+        {
+            var a = S.Area;
+            a.Width = Math.Clamp(a.Width, 5, TabletWidthMm);
+            a.Height = Math.Clamp(a.Height, 3, TabletHeightMm);
+            a.X = Math.Clamp(a.X, 0, TabletWidthMm);
+            a.Y = Math.Clamp(a.Y, 0, TabletHeightMm);
+        }
+
+        // =====================================================================================
+        //  Auto-tuning
+        // =====================================================================================
+        public string TuneStatus => S.Filter.AutoTuned
+            ? "✓ 自動最佳化中：依這塊板子的實測數據與目前範圍調整"
+            : "手動設定中：按「套用建議值」可改回自動最佳化";
+        public string TuneTablet { get; private set; } = "—";
+        public string TuneRate { get; private set; } = "—";
+        public string TuneNoise { get; private set; } = "—";
+        public string TuneScale { get; private set; } = "—";
+        public string TuneRecommend { get; private set; } = "—";
+
+        private double PxPerMm => Math.Max(S.Display.Width / Math.Max(S.Area.Width, 1), S.Display.Height / Math.Max(S.Area.Height, 1));
+
+        private double PriorNoiseMm => Tablet != null ? Math.Max(0.008, 1 / Tablet.LinesPerMm / Math.Sqrt(12)) : 0.01;
+
+        public AutoTune.Input CurrentTuneInput()
+        {
+            var p = S.ActiveProfile;
+            double period = _measure.PeriodReady ? _measure.PeriodMs : p?.MeasuredPeriodMs > 0 ? p.MeasuredPeriodMs : 7.5;
+            double noise = _measure.NoiseReady ? _measure.NoiseMm : p?.MeasuredNoiseMm > 0 ? p.MeasuredNoiseMm : PriorNoiseMm;
+            return new AutoTune.Input(period, noise, PxPerMm, Native.HighResTimerSupported);
+        }
+
+        private AutoTune.Input _recInput;
+        private FilterSettings _rec;
+
+        /// <summary>The recommendation for the current inputs (cached: each one runs a few small filter simulations).</summary>
+        private FilterSettings Recommendation()
+        {
+            var x = CurrentTuneInput();
+            x = new AutoTune.Input(Math.Round(x.PeriodMs, 2), Math.Round(x.NoiseMm, 4), Math.Round(x.PxPerMm, 1), x.HighResTimer);
+            if (_rec == null || x != _recInput)
+            {
+                _recInput = x;
+                _rec = AutoTune.Recommend(x);
+            }
+            return _rec;
+        }
+
+        public void ApplyRecommended()
+        {
+            S.Filter.CopyFrom(Recommendation());
+            S.Filter.AutoTuned = true;
+            RefreshAll();
+            RefreshTuneInfo();
+        }
+
+        /// <summary>Re-tune after the area or display changed (the same noise is more or fewer pixels now).</summary>
+        private void Retune()
+        {
+            _retunePending = false;
+            if (!S.Filter.AutoTuned || S.ActiveProfile == null) return;
+            var rec = Recommendation();
+            if (AutoTune.Differs(rec, S.Filter))
+            {
+                S.Filter.CopyFrom(rec);
+                S.Filter.AutoTuned = true;
+                RefreshAll();
+            }
+            RefreshTuneInfo();
+        }
+
+        /// <summary>Called twice a second with the engine's measurements.</summary>
+        public void UpdateMeasurement(TabletMeasurement m)
+        {
+            _measure = m;
+            var p = S.ActiveProfile;
+            if (Tablet != null && p != null)
+            {
+                if (m.PeriodReady) p.MeasuredPeriodMs = Math.Round(m.PeriodMs, 3);
+                if (m.NoiseReady) p.MeasuredNoiseMm = Math.Round(m.NoiseMm, 5);
+
+                // Once per session, as soon as both are known: tune to the real numbers. Never again mid-session,
+                // so the feel does not drift while playing.
+                if (!_sessionTuned && S.Filter.AutoTuned && m.PeriodReady && p.MeasuredNoiseMm > 0)
+                {
+                    _sessionTuned = true;
+                    var rec = Recommendation();
+                    if (AutoTune.Differs(rec, S.Filter))
+                    {
+                        S.Filter.CopyFrom(rec);
+                        S.Filter.AutoTuned = true;
+                        RefreshAll();
+                        Toast?.Invoke($"已依實測自動最佳化：{1000 / m.PeriodMs:0} Hz、雜訊 {p.MeasuredNoiseMm * 1000:0.#} µm");
+                    }
+                }
+            }
+            RefreshTuneInfo();
+        }
+
+        private void RefreshTuneInfo()
+        {
+            var t = Tablet;
+            var p = S.ActiveProfile;
+            SetInfo(nameof(TuneTablet), t != null
+                ? $"{t.Name} · {t.WidthMm:0.#} × {t.HeightMm:0.#} mm · {t.LinesPerMm:0} 線/mm · {t.MaxPressure + 1:0} 階壓力"
+                : "尚未連線", v => TuneTablet = v, TuneTablet);
+
+            string rate = _measure.PeriodReady ? $"{1000 / _measure.PeriodMs:0.#} Hz（實測）"
+                : p?.MeasuredPeriodMs > 0 ? $"{1000 / p.MeasuredPeriodMs:0.#} Hz（上次實測）"
+                : t != null ? "測量中…（把筆移到板子上）" : "—";
+            SetInfo(nameof(TuneRate), rate, v => TuneRate = v, TuneRate);
+
+            double px = PxPerMm;
+            double noise = _measure.NoiseReady ? _measure.NoiseMm : p?.MeasuredNoiseMm ?? 0;
+            string noiseText = noise > 0
+                ? $"{noise * 1000:0.#} µm ≈ {noise * px:0.00} px{(_measure.NoiseReady ? "（實測）" : "（上次實測）")}"
+                : t != null ? "測量中…（筆停在板子上方幾秒）" : "—";
+            SetInfo(nameof(TuneNoise), noiseText, v => TuneNoise = v, TuneNoise);
+            SetInfo(nameof(TuneScale), $"板子 1 mm = 螢幕 {px:0.#} px", v => TuneScale = v, TuneScale);
+
+            _tuneInfoDirty = false;
+            var rec = Recommendation();
+            SetInfo(nameof(TuneRecommend),
+                $"預測 {rec.PredictionMs:0.0} ms · 上限 {rec.PredictionMaxMm:0.0} mm · 平滑 {rec.MinCutoff:0.#} Hz · β {rec.Beta:0.#} · 輸出 {rec.UpsampleHz:0} Hz",
+                v => TuneRecommend = v, TuneRecommend);
+            Notify(nameof(TuneStatus));
+        }
+
+        private void SetInfo(string name, string value, Action<string> set, string current)
+        {
+            if (value == current) return;
+            set(value);
+            Notify(name);
+        }
+
+        // =====================================================================================
+        //  Monitor layouts
+        // =====================================================================================
+        private static string LayoutSignature(IEnumerable<MonitorInfo> monitors) =>
+            string.Join("|", monitors.OrderBy(m => m.Device, StringComparer.OrdinalIgnoreCase)
+                                     .Select(m => $"{m.Device}={m.Left},{m.Top},{m.Width}x{m.Height}"));
+
+        /// <summary>
+        /// Every monitor arrangement (docked, laptop only, projector…) keeps its own mapping. A new arrangement follows the
+        /// mapped monitor if it still exists, otherwise falls back to the primary monitor. Returns a notice, or null.
+        /// </summary>
+        public string UseMonitorLayout(IList<MonitorInfo> monitors, bool startup = false)
+        {
+            if (monitors.Count == 0) return null;
+            string sig = LayoutSignature(monitors);
+            if (sig == _layout) return null;
+            _layout = sig;
+            var d = S.Display;
+            d.Monitor ??= monitors.FirstOrDefault(d.SameRect)?.Device;
+
+            string note = null;
+            if (S.DisplayByLayout.TryGetValue(sig, out var saved))
+            {
+                if (!saved.SameRect(new MonitorInfo { Left = (int)d.Left, Top = (int)d.Top, Width = (int)d.Width, Height = (int)d.Height }))
+                    note = "偵測到螢幕配置改變：已套用這個配置上次的對應";
+                CopyDisplay(saved);
+            }
+            else
+            {
+                var follow = d.Monitor != null ? monitors.FirstOrDefault(m => string.Equals(m.Device, d.Monitor, StringComparison.OrdinalIgnoreCase)) : null;
+                if (follow != null)
+                {
+                    if (!d.SameRect(follow))
+                    {
+                        SetDisplayRect(follow);
+                        note = $"螢幕 {follow.Index} 的位置或解析度改變：已跟著更新對應";
+                    }
+                }
+                else if (d.Monitor != null || !monitors.Any(d.Intersects))
+                {
+                    var primary = monitors.FirstOrDefault(m => m.Primary) ?? monitors[0];
+                    SetDisplayRect(primary);
+                    note = "原本對應的螢幕不在了：已改對應到主螢幕";
+                }
+                RememberLayout();
+            }
+
+            if (!startup)
+            {
+                NotifyDisplay();
+                KeepAspect();
+                Changed(nameof(DispLeft));
+            }
+            return startup ? null : note;
+        }
+
+        private void CopyDisplay(DisplaySettings from)
+        {
+            var d = S.Display;
+            d.Left = from.Left; d.Top = from.Top; d.Width = from.Width; d.Height = from.Height; d.Monitor = from.Monitor;
+        }
+
+        private void SetDisplayRect(MonitorInfo m)
+        {
+            var d = S.Display;
+            d.Left = m.Left; d.Top = m.Top; d.Width = m.Width; d.Height = m.Height; d.Monitor = m.Device;
+        }
+
+        private void RememberLayout()
+        {
+            if (_layout == null) return;
+            if (S.DisplayByLayout.Count > 24 && !S.DisplayByLayout.ContainsKey(_layout))
+                S.DisplayByLayout.Clear();
+            S.DisplayByLayout[_layout] = S.Display.Copy();
+        }
+
+        private void NotifyDisplay()
+        {
+            Notify(nameof(DispLeft)); Notify(nameof(DispTop)); Notify(nameof(DispWidth)); Notify(nameof(DispHeight));
+        }
+
+        // =====================================================================================
+        //  Tablet area
+        // =====================================================================================
+        private void AreaEdited([CallerMemberName] string name = null)
+        {
+            if (S.Filter.AutoTuned) _retunePending = true;
+            _tuneInfoDirty = true;
+            Changed(name);
+            AreaChanged?.Invoke();
+        }
+
+        public double AreaWidth
+        {
+            get => R(S.Area.Width);
+            set
+            {
+                value = Math.Clamp(value, 5, TabletWidthMm);
+                S.Area.Width = value;
+                if (LockAspect) S.Area.Height = Math.Clamp(value * S.Display.Height / S.Display.Width, 3, TabletHeightMm);
+                Notify(nameof(AreaHeight)); AreaEdited();
+            }
+        }
+        public double AreaHeight
+        {
+            get => R(S.Area.Height);
+            set
+            {
+                value = Math.Clamp(value, 3, TabletHeightMm);
+                S.Area.Height = value;
+                if (LockAspect) S.Area.Width = Math.Clamp(value * S.Display.Width / S.Display.Height, 5, TabletWidthMm);
+                Notify(nameof(AreaWidth)); AreaEdited();
+            }
+        }
+        public double AreaX { get => R(S.Area.X); set { S.Area.X = Math.Clamp(value, 0, TabletWidthMm); AreaEdited(); } }
+        public double AreaY { get => R(S.Area.Y); set { S.Area.Y = Math.Clamp(value, 0, TabletHeightMm); AreaEdited(); } }
+        public double AreaRotation { get => R(S.Area.Rotation, 1); set { S.Area.Rotation = ((value % 360) + 360) % 360; AreaEdited(); } }
+
+        /// <summary>Set the whole area at once (used by the drag editor).</summary>
+        public void SetArea(double x, double y, double w, double h)
+        {
+            S.Area.X = x; S.Area.Y = y; S.Area.Width = w; S.Area.Height = h;
+            Notify(nameof(AreaX)); Notify(nameof(AreaY)); Notify(nameof(AreaWidth)); Notify(nameof(AreaHeight));
+            AreaEdited(nameof(AreaX));
+        }
+
+        public bool LockAspect
+        {
+            get => S.LockAspect;
+            set { S.LockAspect = value; Changed(); if (value) AreaWidth = S.Area.Width; }
+        }
+        public bool Clip { get => S.Clip; set { S.Clip = value; Changed(); } }
+        public bool IgnoreOutside { get => S.IgnoreOutsideArea; set { S.IgnoreOutsideArea = value; Changed(); } }
+
+        // =====================================================================================
+        //  Display
+        // =====================================================================================
+        private void DisplayEdited([CallerMemberName] string name = null)
+        {
+            S.Display.Monitor = Native.GetMonitors().FirstOrDefault(S.Display.SameRect)?.Device;
+            RememberLayout();
+            Changed(name);
+            KeepAspect();
+        }
+
+        public double DispLeft { get => S.Display.Left; set { S.Display.Left = Math.Round(value); DisplayEdited(); } }
+        public double DispTop { get => S.Display.Top; set { S.Display.Top = Math.Round(value); DisplayEdited(); } }
+        public double DispWidth { get => S.Display.Width; set { S.Display.Width = Math.Max(16, Math.Round(value)); DisplayEdited(); } }
+        public double DispHeight { get => S.Display.Height; set { S.Display.Height = Math.Max(16, Math.Round(value)); DisplayEdited(); } }
+
+        public void SetDisplay(MonitorInfo m)
+        {
+            SetDisplayRect(m);
+            RememberLayout();
+            NotifyDisplay();
+            Changed(nameof(DispLeft));
+            KeepAspect();
+        }
+
+        private void KeepAspect()
+        {
+            if (LockAspect) AreaWidth = S.Area.Width;
+            else AreaEdited(nameof(AreaWidth));
+        }
+
+        // =====================================================================================
+        //  Filter (any manual change switches auto-tuning off for this tablet)
+        // =====================================================================================
+        private void FilterEdited([CallerMemberName] string name = null)
+        {
+            S.Filter.AutoTuned = false;
+            Changed(name);
+            Notify(nameof(TuneStatus));
+        }
+
+        public bool Upsample { get => S.Filter.Upsample; set { if (value == S.Filter.Upsample) return; S.Filter.Upsample = value; FilterEdited(); } }
+        public double UpsampleHz { get => S.Filter.UpsampleHz; set { var v = Math.Round(Math.Clamp(value, 125, 2000)); if (v == S.Filter.UpsampleHz) return; S.Filter.UpsampleHz = v; FilterEdited(); } }
+        public double PredictionMs { get => R(S.Filter.PredictionMs, 1); set { var v = Math.Round(Math.Clamp(value, 0, 15), 1); if (v == S.Filter.PredictionMs) return; S.Filter.PredictionMs = v; FilterEdited(); } }
+        public double PredictionMaxMm { get => R(S.Filter.PredictionMaxMm, 1); set { var v = Math.Round(Math.Clamp(value, 0, 10), 1); if (v == S.Filter.PredictionMaxMm) return; S.Filter.PredictionMaxMm = v; FilterEdited(); } }
+        public double PredictionResponse { get => R(S.Filter.PredictionResponse, 2); set { var v = Math.Round(Math.Clamp(value, 0.1, 1), 2); if (v == S.Filter.PredictionResponse) return; S.Filter.PredictionResponse = v; FilterEdited(); } }
+        public bool DynamicPrediction { get => S.Filter.DynamicPrediction; set { if (value == S.Filter.DynamicPrediction) return; S.Filter.DynamicPrediction = value; FilterEdited(); } }
+        public bool Stabilizer { get => S.Filter.Stabilizer; set { if (value == S.Filter.Stabilizer) return; S.Filter.Stabilizer = value; FilterEdited(); } }
+        public double MinCutoff { get => R(S.Filter.MinCutoff, 1); set { var v = Math.Round(Math.Clamp(value, 0.5, 60), 1); if (v == S.Filter.MinCutoff) return; S.Filter.MinCutoff = v; FilterEdited(); } }
+        public double Beta { get => R(S.Filter.Beta, 1); set { var v = Math.Round(Math.Clamp(value, 0, 50), 1); if (v == S.Filter.Beta) return; S.Filter.Beta = v; FilterEdited(); } }
+
+        /// <summary>Presets are computed for this tablet and setup (not fixed numbers).</summary>
+        public void ApplyPreset(string name)
+        {
+            var f = AutoTune.Preset(name, CurrentTuneInput());
+            f.AutoTuned = name == "balanced";
+            S.Filter.CopyFrom(f);
+            RefreshAll();
+            RefreshTuneInfo();
+        }
+
+        // =====================================================================================
+        //  Bindings
+        // =====================================================================================
+        public double TipThreshold { get => R(S.Bindings.TipThresholdPercent, 1); set { S.Bindings.TipThresholdPercent = Math.Round(Math.Clamp(value, 0, 100), 1); Changed(); } }
+        public ButtonAction TipAction { get => S.Bindings.Tip.Action; set { S.Bindings.Tip.Action = value; Changed(); } }
+        public string TipKey { get => S.Bindings.Tip.Key; set { S.Bindings.Tip.Key = value; Changed(); } }
+        public ButtonAction Pen1Action { get => S.Bindings.Pen1.Action; set { S.Bindings.Pen1.Action = value; Changed(); } }
+        public string Pen1Key { get => S.Bindings.Pen1.Key; set { S.Bindings.Pen1.Key = value; Changed(); } }
+        public ButtonAction Pen2Action { get => S.Bindings.Pen2.Action; set { S.Bindings.Pen2.Action = value; Changed(); } }
+        public string Pen2Key { get => S.Bindings.Pen2.Key; set { S.Bindings.Pen2.Key = value; Changed(); } }
+
+        // =====================================================================================
+        //  System
+        // =====================================================================================
+        public bool HighPriority { get => S.HighPriority; set { S.HighPriority = value; App.SetHighPriority(value); Changed(); } }
+        public bool MinimizeToTray { get => S.MinimizeToTray; set { S.MinimizeToTray = value; Changed(); } }
+        public bool LaunchOsuOnStart { get => S.LaunchOsuOnStart; set { S.LaunchOsuOnStart = value; Changed(); } }
+        public bool Autostart
+        {
+            get => Core.Autostart.IsEnabled;
+            set
+            {
+                try { Core.Autostart.Set(value); }
+                catch (Exception e) { Toast?.Invoke("無法設定開機啟動：" + e.Message); }
+                Notify(nameof(Autostart));
+            }
+        }
+
+        // =====================================================================================
+        //  Computer checks
+        // =====================================================================================
+        public List<CheckItem> PcChecks { get; private set; } = new();
+        private string _pcKey;
+
+        public void RefreshPcChecks(IList<MonitorInfo> monitors)
+        {
+            var list = new List<CheckItem>();
+            var cpu = Native.Cpu;
+            list.Add(new CheckItem
+            {
+                Label = cpu.Hybrid ? "混合架構 CPU：輸入執行緒優先跑在效能核心（P 核）" : "CPU",
+                Value = (cpu.Name ?? "未知處理器") + (cpu.Hybrid ? $"（{cpu.PerformanceCores} 個 P 核 + {cpu.EfficiencyCores} 個 E 核）" : ""),
+                Level = CheckLevel.Ok,
+            });
+            bool hr = Native.HighResTimerSupported;
+            list.Add(new CheckItem
+            {
+                Label = "高精度計時器（升頻輸出的時序）",
+                Value = hr ? "可用：每一筆輸出準時到 0.5 ms 內" : "不可用（Windows 太舊）：改用 1 ms 計時器，建議輸出 500 Hz",
+                Level = hr ? CheckLevel.Ok : CheckLevel.Warn,
+            });
+            var battery = Native.OnBattery();
+            if (battery != null)
+                list.Add(new CheckItem
+                {
+                    Label = "電源",
+                    Value = battery == true ? "使用電池中：CPU 會降頻、延遲變高，打歌建議插電" : "已插電",
+                    Level = battery == true ? CheckLevel.Warn : CheckLevel.Ok,
+                });
+            var mode = Native.PowerMode();
+            if (mode != null)
+                list.Add(new CheckItem
+                {
+                    Label = "Windows 電源模式",
+                    Value = mode.Value.Best ? "最佳效能" : $"{mode.Value.Name}：建議到 設定 › 系統 › 電源 改成「最佳效能」",
+                    Level = mode.Value.Best ? CheckLevel.Ok : CheckLevel.Warn,
+                });
+            var mapped = monitors.FirstOrDefault(S.Display.SameRect)
+                      ?? monitors.FirstOrDefault(m => string.Equals(m.Device, S.Display.Monitor, StringComparison.OrdinalIgnoreCase));
+            if (mapped != null)
+                list.Add(new CheckItem
+                {
+                    Label = "對應的螢幕",
+                    Value = $"螢幕 {mapped.Index}{(mapped.Primary ? "（主）" : "")} · {mapped.Width}×{mapped.Height}" + (mapped.RefreshHz > 1 ? $" · {mapped.RefreshHz} Hz" : ""),
+                    Level = CheckLevel.Ok,
+                });
+
+            string key = string.Join("\n", list.Select(c => c.Icon + c.Label + c.Value));
+            if (key == _pcKey) return;
+            _pcKey = key;
+            PcChecks = list;
+            Notify(nameof(PcChecks));
+        }
+
+        // =====================================================================================
+        //  osu! checks
+        // =====================================================================================
+        public List<CheckItem> OsuChecks { get; private set; } = new();
+        public string OsuCheckNote { get; private set; } = "";
+        public bool OsuNeedsFix => OsuChecks.Any(c => c.Level == CheckLevel.Bad && c.NeedsFix);
+        private string _osuKey;
+
+        public void RefreshOsuChecks(IList<MonitorInfo> monitors)
+        {
+            List<CheckItem> list = new();
+            string note;
+            var cfg = OsuConfig.FindConfig(S.OsuPath);
+            if (cfg == null)
+            {
+                note = "找不到 osu! 的設定檔（osu!.<使用者名稱>.cfg）。開過一次 osu! 後就會出現。";
+            }
+            else
+            {
+                try
+                {
+                    list = OsuConfig.Check(cfg, S.Display, monitors);
+                    note = list.All(c => c.Level == CheckLevel.Ok) ? "全部設定正確" : "紅色 = 會讓範圍或手感出錯；橘色 = 建議";
+                }
+                catch (Exception e)
+                {
+                    note = "讀取 osu! 設定失敗：" + e.Message;
+                }
+            }
+
+            string key = note + "\n" + string.Join("\n", list.Select(c => c.Icon + c.Label + c.Value));
+            if (key == _osuKey) return;
+            _osuKey = key;
+            OsuChecks = list;
+            OsuCheckNote = note;
+            Notify(nameof(OsuChecks)); Notify(nameof(OsuCheckNote)); Notify(nameof(OsuNeedsFix));
+        }
+
+        /// <summary>Fix the red items: map the tablet to osu!'s monitor (any time) and patch the cfg (only while osu! is closed).</summary>
+        public string FixOsu(IList<MonitorInfo> monitors)
+        {
+            var done = new List<string>();
+            var display = OsuChecks.FirstOrDefault(c => c.OsuMonitor != null && c.Level != CheckLevel.Ok);
+            if (display != null)
+            {
+                SetDisplay(display.OsuMonitor);
+                done.Add($"板子改對應到螢幕 {display.OsuMonitor.Index}");
+            }
+
+            string result;
+            var fixes = OsuChecks.Where(c => c.FixKey != null && c.Level == CheckLevel.Bad)
+                                 .ToDictionary(c => c.FixKey, c => c.FixValue);
+            if (fixes.Count == 0)
+            {
+                result = done.Count > 0 ? string.Join("，", done) : "沒有需要修正的項目";
+            }
+            else if (OsuConfig.IsOsuRunning())
+            {
+                result = (done.Count > 0 ? string.Join("，", done) + "；" : "") + "osu! 執行中（關閉時會覆寫設定檔）：先關掉 osu! 再按一次";
+            }
+            else
+            {
+                try
+                {
+                    var cfg = OsuConfig.FindConfig(S.OsuPath);
+                    OsuConfig.Apply(cfg, fixes);
+                    done.Add("已修正 osu! 設定：" + string.Join("、", fixes.Keys));
+                    result = string.Join("，", done);
+                }
+                catch (Exception e)
+                {
+                    result = "修改 osu! 設定失敗：" + e.Message;
+                }
+            }
+            RefreshOsuChecks(monitors);
+            return result;
+        }
+    }
+}

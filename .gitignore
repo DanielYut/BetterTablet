@@ -1,0 +1,19 @@
+# Whitelist: only the project itself is part of the repository.
+# (The working folder also holds third-party OpenTabletDriver binaries and build output that must never be committed.)
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/src/
+!/licenses/
+!/README.md
+!/THIRD-PARTY-NOTICES.md
+!/LICENSE
+!/BetterTablet.sln
+
+# Build output and IDE state
+bin/
+obj/
+.vs/
+*.user
+*.suo

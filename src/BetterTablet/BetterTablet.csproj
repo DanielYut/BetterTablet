@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <AssemblyName>BetterTablet</AssemblyName>
+    <RootNamespace>BetterTablet</RootNamespace>
+    <Version>1.1.0</Version>
+    <Product>BetterTablet</Product>
+    <Description>Low-latency tablet driver for osu!</Description>
+    <NoWarn>WFAC010</NoWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- Runtime: profile-guided JIT for the hot paths; background GC so the UI thread's garbage never blocks input threads. -->
+    <TieredPGO>true</TieredPGO>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Runs on .NET 8 or any newer runtime (e.g. only .NET 10 installed). -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="HidSharp" Version="2.6.4" />
+    <!-- OpenTabletDriver's tablet database and report parsers (LGPL-3.0-or-later). -->
+    <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.7" />
+  </ItemGroup>
+
+  <!-- License texts travel with every build. -->
+  <ItemGroup>
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\licenses\*.txt" Link="licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- LGPL: keep the OpenTabletDriver libraries as separate, replaceable DLLs next to the exe (not bundled into it). -->
+  <Target Name="KeepLgplLibrariesSeparate" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Condition="'%(Filename)' == 'OpenTabletDriver.Configurations' Or '%(Filename)' == 'OpenTabletDriver.Plugin'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The pure, OS-independent parts of the driver: filter, auto-tuning, detection and parsing. -->
+    <Compile Include="../BetterTablet/Core/LowLatencyCore.cs" Link="Core/LowLatencyCore.cs" />
+    <Compile Include="../BetterTablet/Core/NoiseMeter.cs" Link="Core/NoiseMeter.cs" />
+    <Compile Include="../BetterTablet/Core/AutoTune.cs" Link="Core/AutoTune.cs" />
+    <Compile Include="../BetterTablet/Core/Settings.cs" Link="Core/Settings.cs" />
+    <Compile Include="../BetterTablet/Core/TabletDetector.cs" Link="Core/TabletDetector.cs" />
+    <Compile Include="../BetterTablet/Core/TabletDevice.cs" Link="Core/TabletDevice.cs" />
+    <Compile Include="../BetterTablet/Core/Hid.cs" Link="Core/Hid.cs" />
+    <Compile Include="../BetterTablet/Core/Native.cs" Link="Core/Native.cs" />
+    <Compile Include="../BetterTablet/Core/Log.cs" Link="Core/Log.cs" />
+    <PackageReference Include="HidSharp" Version="2.6.4" />
+    <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.7" />
+  </ItemGroup>
+</Project>
