@@ -133,11 +133,12 @@ namespace BetterTablet.UI
         }
 
         // ---------------- Discord ----------------
-        private int _discordTick;
+        private long _nextSongCheck;
+        private bool _checkingSong;
         private string _song;
         private string _songLine;
 
-        /// <summary>The tablet, plus the map being played in osu! (checked every 2 s, only while the status is on).</summary>
+        /// <summary>The tablet, plus the map being played in osu! (checked only while the status is on).</summary>
         private void UpdateDiscord()
         {
             var tablet = Engine.Tablet;
@@ -148,18 +149,28 @@ namespace BetterTablet.UI
                 _song = null;
                 return;
             }
-            if (_discordTick++ % 4 == 0)
+            if (!_checkingSong && Environment.TickCount64 >= _nextSongCheck) CheckSong();
+            // Tablet on the first line, the map (if one is being played) under it.
+            _discord.Update(true, tablet.Name, _song == null ? null : _songLine ?? Shorten(_song, null));
+        }
+
+        /// <summary>Every 2 s while osu! runs, every 10 s while it does not (finding it means listing every process).</summary>
+        private void CheckSong()
+        {
+            _checkingSong = true;
+            System.Threading.Tasks.Task.Run(() =>
             {
-                var song = OsuConfig.NowPlaying();
-                if (song != _song)
+                var song = OsuConfig.NowPlaying(out bool running);
+                _dispatcher.BeginInvoke(() =>
                 {
+                    _checkingSong = false;
+                    _nextSongCheck = Environment.TickCount64 + (running ? 2000 : 10000);
+                    if (song == _song || !Vm.S.DiscordPresence) return;
                     _song = song;
                     _songLine = null;
                     if (song != null) LookUpSong(song);
-                }
-            }
-            // Tablet on the first line, the map (if one is being played) under it.
-            _discord.Update(true, tablet.Name, _song == null ? null : _songLine ?? Shorten(_song, null));
+                });
+            });
         }
 
         private static string Shorten(string song, OsuDb.Entry e)

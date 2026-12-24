@@ -40,10 +40,12 @@ namespace BetterTablet.Core
         /// <summary>
         /// The map being played, from osu!'s window title ("osu!  - Artist - Title [Difficulty]" while playing, just
         /// "osu!" in the menus). Only the title Windows shows in the taskbar: osu! itself is never read or touched.
-        /// Null when osu! is not running or nothing is being played.
+        /// Null when osu! is not running or nothing is being played. Takes a few ms while osu! is not running (it lists
+        /// every process), so call it off the UI thread, one call at a time.
         /// </summary>
-        public static string NowPlaying()
+        public static string NowPlaying(out bool running)
         {
+            running = false;
             try
             {
                 if (s_osu == null || s_osu.HasExited)
@@ -55,6 +57,7 @@ namespace BetterTablet.Core
                     if (all.Length == 0) return null;
                     s_osu = all[0];
                 }
+                running = true;
                 s_osu.Refresh();
                 return ParseTitle(s_osu.MainWindowTitle);
             }

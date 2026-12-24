@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -7,7 +8,8 @@ namespace BetterTablet.Core
 {
     /// <summary>
     /// Reads osu!stable's own beatmap database (osu!.db, a plain file in the osu! folder) to find a map's star rating.
-    /// Streamed once per map change and nothing is kept, so it costs no memory while you play. osu! itself is not touched.
+    /// Streamed once per map change through one small buffer, comparing bytes: no text is created for the maps that do
+    /// not match, so even a huge library causes no garbage collections while you play. osu! itself is not touched.
     /// </summary>
     public static class OsuDb
     {
@@ -22,8 +24,10 @@ namespace BetterTablet.Core
         {
             try
             {
-                foreach (var e in Read(Path.Combine(osuFolder, "osu!.db")))
-                    if (e.Key == map) return e;
+                using var db = new Reader(Path.Combine(osuFolder, "osu!.db"));
+                var wanted = Encoding.UTF8.GetBytes(map);
+                while (db.Next())
+                    if (db.KeyIs(wanted)) return db.Current();
             }
             catch (Exception ex)
             {
@@ -96,82 +100,176 @@ namespace BetterTablet.Core
         /// <summary>Every beatmap in osu!.db, streamed (the file is opened shared: osu! may be running).</summary>
         public static IEnumerable<Entry> Read(string path)
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
-            using var r = new BinaryReader(fs, Encoding.UTF8);
-            int version = r.ReadInt32();
-            r.ReadInt32();          // folder count
-            r.ReadBoolean();        // account unlocked
-            r.ReadInt64();          // unlock date
-            ReadString(r);          // player name
-            int count = r.ReadInt32();
-            for (int i = 0; i < count; i++)
-            {
-                if (version < 20191106) r.ReadInt32(); // entry size
-                string artist = ReadString(r);
-                ReadString(r);      // artist (unicode)
-                string title = ReadString(r);
-                ReadString(r);      // title (unicode)
-                ReadString(r);      // creator
-                string difficulty = ReadString(r);
-                ReadString(r);      // audio file
-                ReadString(r);      // MD5
-                ReadString(r);      // .osu file
-                r.ReadByte();       // ranked status
-                r.ReadInt16(); r.ReadInt16(); r.ReadInt16(); // circles, sliders, spinners
-                r.ReadInt64();      // last modified
-                if (version < 20140609) r.ReadBytes(4); else r.ReadBytes(16); // AR CS HP OD
-                r.ReadDouble();     // slider velocity
+            using var db = new Reader(path);
+            while (db.Next()) yield return db.Current();
+        }
 
-                var noMod = new float[4];
-                for (int mode = 0; mode < 4; mode++)
+        /// <summary>Walks the file entry by entry. Only the fields we need are kept, as raw bytes in reused buffers.</summary>
+        private sealed class Reader : IDisposable
+        {
+            /// <summary>A reused UTF-8 string.</summary>
+            private sealed class Utf8
+            {
+                public byte[] Bytes = new byte[256];
+                public int Length;
+                public ReadOnlySpan<byte> Span => Bytes.AsSpan(0, Length);
+                public override string ToString() => Encoding.UTF8.GetString(Bytes, 0, Length);
+            }
+
+            private readonly FileStream _file;
+            private readonly byte[] _buffer = new byte[1 << 16];
+            private int _pos, _end;
+            private readonly int _version;
+            private int _left;
+            private readonly Utf8 _artist = new(), _title = new(), _difficulty = new();
+            private readonly float[] _noMod = new float[4];
+            private byte _mode;
+
+            public Reader(string path)
+            {
+                _file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0);
+                try
                 {
-                    if (version < 20140609) continue;
-                    int pairs = r.ReadInt32();
+                    _version = Int32();
+                    Skip(4 + 1 + 8);    // folder count, account unlocked, unlock date
+                    SkipString();       // player name
+                    _left = Int32();
+                }
+                catch
+                {
+                    _file.Dispose();
+                    throw;
+                }
+            }
+
+            public void Dispose() => _file.Dispose();
+
+            public Entry Current() =>
+                new(_artist.ToString(), _title.ToString(), _difficulty.ToString(), _mode, _mode < 4 ? _noMod[_mode] : 0);
+
+            /// <summary>Is the current map <see cref="Entry.Key"/> equal to this UTF-8 text ("Artist - Title [Difficulty]")?</summary>
+            public bool KeyIs(ReadOnlySpan<byte> key)
+            {
+                if (key.Length != _artist.Length + 3 + _title.Length + 2 + _difficulty.Length + 1) return false;
+                return Eat(ref key, _artist.Span) && Eat(ref key, " - "u8) && Eat(ref key, _title.Span) &&
+                       Eat(ref key, " ["u8) && Eat(ref key, _difficulty.Span) && Eat(ref key, "]"u8);
+            }
+
+            private static bool Eat(ref ReadOnlySpan<byte> text, ReadOnlySpan<byte> part)
+            {
+                if (!text.StartsWith(part)) return false;
+                text = text[part.Length..];
+                return true;
+            }
+
+            public bool Next()
+            {
+                if (_left <= 0) return false;
+                _left--;
+                if (_version < 20191106) Skip(4); // entry size
+                ReadString(_artist);
+                SkipString();           // artist (unicode)
+                ReadString(_title);
+                SkipString();           // title (unicode)
+                SkipString();           // creator
+                ReadString(_difficulty);
+                SkipString();           // audio file
+                SkipString();           // MD5
+                SkipString();           // .osu file
+                Skip(1 + 3 * 2 + 8);    // ranked status; circles, sliders, spinners; last modified
+                Skip(_version < 20140609 ? 4 : 16); // AR CS HP OD
+                Skip(8);                // slider velocity
+
+                Array.Clear(_noMod);
+                for (int mode = 0; mode < 4 && _version >= 20140609; mode++)
+                {
+                    int pairs = Int32();
                     for (int p = 0; p < pairs; p++)
                     {
-                        r.ReadByte();                         // 0x08
-                        int mods = r.ReadInt32();
-                        byte type = r.ReadByte();             // 0x0d double (older files), 0x0c float (newer)
-                        float stars = type == 0x0c ? r.ReadSingle() : (float)r.ReadDouble();
-                        if (mods == 0) noMod[mode] = stars;
+                        Skip(1);                    // 0x08
+                        int mods = Int32();
+                        byte type = Byte();         // 0x0d double (older files), 0x0c float (newer)
+                        float stars = type == 0x0c ? BinaryPrimitives.ReadSingleLittleEndian(Take(4))
+                                                   : (float)BinaryPrimitives.ReadDoubleLittleEndian(Take(8));
+                        if (mods == 0) _noMod[mode] = stars;
                     }
                 }
 
-                r.ReadInt32(); r.ReadInt32(); r.ReadInt32(); // drain, total, preview time
-                int timingPoints = r.ReadInt32();
-                r.ReadBytes(timingPoints * 17);               // BPM double, offset double, inherited bool
-                r.ReadInt32(); r.ReadInt32(); r.ReadInt32(); // difficulty id, beatmap id, thread id
-                r.ReadBytes(4);     // grades
-                r.ReadInt16();      // local offset
-                r.ReadSingle();     // stack leniency
-                byte gameMode = r.ReadByte();
-                ReadString(r);      // source
-                ReadString(r);      // tags
-                r.ReadInt16();      // online offset
-                ReadString(r);      // title font
-                r.ReadBoolean();    // unplayed
-                r.ReadInt64();      // last played
-                r.ReadBoolean();    // osz2
-                ReadString(r);      // folder
-                r.ReadInt64();      // last checked online
-                r.ReadBytes(5);     // ignore sound/skin, disable storyboard/video, visual override
-                if (version < 20140609) r.ReadInt16();
-                r.ReadInt32();      // last modification
-                r.ReadByte();       // mania scroll speed
-
-                yield return new Entry(artist, title, difficulty, gameMode, gameMode < 4 ? noMod[gameMode] : 0);
+                Skip(3 * 4);            // drain, total, preview time
+                Skip(Int32() * 17L);    // timing points: BPM double, offset double, inherited bool
+                Skip(3 * 4 + 4 + 2 + 4); // difficulty, beatmap and thread id; grades; local offset; stack leniency
+                _mode = Byte();
+                SkipString();           // source
+                SkipString();           // tags
+                Skip(2);                // online offset
+                SkipString();           // title font
+                Skip(1 + 8 + 1);        // unplayed, last played, osz2
+                SkipString();           // folder
+                Skip(8 + 5);            // last checked online; ignore sound/skin, disable storyboard/video, visual override
+                if (_version < 20140609) Skip(2);
+                Skip(4 + 1);            // last modification, mania scroll speed
+                return true;
             }
-        }
 
-        private static string ReadString(BinaryReader r)
-        {
-            byte tag = r.ReadByte();
-            if (tag == 0x00) return "";
-            if (tag != 0x0b) throw new InvalidDataException("osu!.db 格式不符");
-            int length = 0, shift = 0;
-            byte b;
-            do { b = r.ReadByte(); length |= (b & 0x7f) << shift; shift += 7; } while ((b & 0x80) != 0);
-            return Encoding.UTF8.GetString(r.ReadBytes(length));
+            // ---------------- buffered primitives ----------------
+            /// <summary>The next <paramref name="n"/> bytes (small: always fits the buffer).</summary>
+            private ReadOnlySpan<byte> Take(int n)
+            {
+                if (_end - _pos < n)
+                {
+                    Buffer.BlockCopy(_buffer, _pos, _buffer, 0, _end - _pos);
+                    _end -= _pos;
+                    _pos = 0;
+                    while (_end < n) Fill(_end);
+                }
+                var span = _buffer.AsSpan(_pos, n);
+                _pos += n;
+                return span;
+            }
+
+            private void Fill(int at)
+            {
+                int read = _file.Read(_buffer, at, _buffer.Length - at);
+                if (read == 0) throw new EndOfStreamException("osu!.db 不完整");
+                _end = at + read;
+            }
+
+            private byte Byte() => Take(1)[0];
+            private int Int32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+
+            private void Skip(long n)
+            {
+                if (n < 0) throw new InvalidDataException("osu!.db 格式不符");
+                while (n > _end - _pos)
+                {
+                    n -= _end - _pos;
+                    _pos = _end = 0;
+                    Fill(0);
+                }
+                _pos += (int)n;
+            }
+
+            private int StringLength()
+            {
+                byte tag = Byte();
+                if (tag == 0x00) return 0;
+                if (tag != 0x0b) throw new InvalidDataException("osu!.db 格式不符");
+                int length = 0, shift = 0;
+                byte b;
+                do { b = Byte(); length |= (b & 0x7f) << shift; shift += 7; } while ((b & 0x80) != 0 && shift < 32);
+                return length;
+            }
+
+            private void SkipString() => Skip(StringLength());
+
+            private void ReadString(Utf8 into)
+            {
+                int length = StringLength();
+                if (length < 0 || length > _buffer.Length) throw new InvalidDataException("osu!.db 格式不符");
+                if (into.Bytes.Length < length) into.Bytes = new byte[length * 2];
+                Take(length).CopyTo(into.Bytes);
+                into.Length = length;
+            }
         }
     }
 }

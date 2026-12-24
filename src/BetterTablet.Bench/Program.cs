@@ -93,6 +93,7 @@ static class Tests
         Tuning();
         Profiles();
         Mapping();
+        OsuDatabase();
         Console.WriteLine(_fail == 0 ? "自我測試：全部通過" : $"自我測試：{_fail} 項失敗");
         return _fail;
     }
@@ -338,6 +339,64 @@ static class Tests
         Check("each tablet keeps its own tuning", v1.Filter.MinCutoff == 3);
         var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"HighPriority\":true}");
         Check("old default high priority is not carried over", !old.HighPriority);
+    }
+
+    // ---------------- osu!.db ----------------
+    private static void OsuDatabase()
+    {
+        // A generated file: names longer than one length byte, timing points and tags larger than the read buffer.
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bettertablet-test-" + Environment.ProcessId);
+        System.IO.Directory.CreateDirectory(dir);
+        try
+        {
+            const int Count = 400;
+            foreach (int version in new[] { 20191105, 20250108 }) // with entry sizes and double stars / without and float stars
+            {
+                using (var w = new System.IO.BinaryWriter(System.IO.File.Create(System.IO.Path.Combine(dir, "osu!.db"))))
+                {
+                    void Str(string s) { if (s == "") w.Write((byte)0); else { w.Write((byte)0x0b); w.Write(s); } }
+                    w.Write(version); w.Write(1); w.Write(true); w.Write(0L); Str("player"); w.Write(Count);
+                    for (int i = 0; i < Count; i++)
+                    {
+                        if (version < 20191106) w.Write(0);
+                        Str(i == 7 ? "" : "Artist " + i); Str("藝人"); Str("Title " + i + (i % 50 == 0 ? new string('x', 300) : "")); Str("曲名");
+                        Str("mapper"); Str(i % 2 == 0 ? "Insane" : "秒針"); Str("a.mp3"); Str("md5"); Str("a.osu");
+                        w.Write((byte)4); w.Write(new byte[6 + 8 + 16 + 8]);
+                        for (int mode = 0; mode < 4; mode++)
+                        {
+                            w.Write(2);
+                            foreach (int mods in new[] { 64, 0 })
+                            {
+                                w.Write((byte)8); w.Write(mods);
+                                float stars = mods != 0 ? 99 : mode + i / 100f;
+                                if (version < 20250107) { w.Write((byte)0x0d); w.Write((double)stars); } else { w.Write((byte)0x0c); w.Write(stars); }
+                            }
+                        }
+                        w.Write(new byte[12]);
+                        int points = i % 100 == 3 ? 9000 : i % 5;
+                        w.Write(points); w.Write(new byte[points * 17]);
+                        w.Write(new byte[12 + 4 + 2 + 4]); w.Write((byte)(i % 4));
+                        Str(""); Str(i % 90 == 1 ? new string('t', 70000) : "tags"); w.Write((short)0); Str("");
+                        w.Write(new byte[10]); Str("folder"); w.Write(new byte[8 + 5 + 4 + 1]);
+                    }
+                }
+
+                var all = OsuDb.Read(System.IO.Path.Combine(dir, "osu!.db")).ToList();
+                Check($"osu!.db {version}: all maps read", all.Count == Count);
+                Check($"osu!.db {version}: stars and mode", all.Select((e, i) => e.Mode == i % 4 && Math.Abs(e.Stars - (i % 4 + i / 100f)) < 1e-4).All(ok => ok));
+                Check($"osu!.db {version}: every map is found by its name", all.All(e => OsuDb.Find(dir, e.Key) == e));
+                Check($"osu!.db {version}: unknown map", OsuDb.Find(dir, "Artist 1 - Title 1 [Nope]") == null);
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                OsuDb.Find(dir, "nope");
+                long used = GC.GetAllocatedBytesForCurrentThread() - before;
+                Check($"osu!.db {version}: a lookup allocates only its buffer ({used / 1024} KB)", used < 100 * 1024);
+            }
+        }
+        finally
+        {
+            System.IO.Directory.Delete(dir, true);
+        }
     }
 
     // ---------------- screen edges and tablet area ----------------

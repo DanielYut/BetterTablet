@@ -24,6 +24,7 @@ namespace BetterTablet.UI
         public AreaEditor()
         {
             AddVisualChild(_penLayer);
+            Focusable = true; // arrow keys
         }
 
         protected override int VisualChildrenCount => 1;
@@ -137,7 +138,8 @@ namespace BetterTablet.UI
             if (rotated) dc.PushTransform(new RotateTransform(a.Rotation, c.X, c.Y));
             var areaRect = new Rect(c.X - a.Width * k / 2, c.Y - a.Height * k / 2, a.Width * k, a.Height * k);
             dc.DrawRectangle(AreaFill, AreaPen, areaRect);
-            dc.DrawRectangle(Accent, null, new Rect(areaRect.Right - 5, areaRect.Bottom - 5, 10, 10));
+            foreach (var corner in new[] { areaRect.TopLeft, areaRect.TopRight, areaRect.BottomLeft, areaRect.BottomRight })
+                dc.DrawRectangle(Accent, null, new Rect(corner.X - 4, corner.Y - 4, 8, 8));
             dc.DrawEllipse(Accent, null, c, 2.5, 2.5);
             var label = Label(ref _areaText, ref _areaLabel, $"{a.Width:0.#} × {a.Height:0.#} mm", 12, Text);
             dc.DrawText(label, new Point(c.X - label.Width / 2, areaRect.Top + 6));
@@ -145,7 +147,7 @@ namespace BetterTablet.UI
 
             if (IsMouseOver && !_penWasInRange) // how-to only while the mouse is over the editor
             {
-                var hint = Label(ref _hintText, ref _hintLabel, "拖曳粉色框移動，拖右下角縮放", 11, Sub);
+                var hint = Label(ref _hintText, ref _hintLabel, "拖曳移動（會吸附邊緣與中央，按 Alt 取消）· 拖四角縮放 · 方向鍵微調（Shift 更細）", 11, Sub);
                 dc.DrawText(hint, new Point(ox + 6, oy + th * k - hint.Height - 4));
             }
         }
@@ -177,14 +179,51 @@ namespace BetterTablet.UI
             return new Point(dx * Math.Cos(rad) - dy * Math.Sin(rad), dx * Math.Sin(rad) + dy * Math.Cos(rad));
         }
 
+        /// <summary>On one of the four corner handles? (<paramref name="local"/>: mm from the centre, in the area's own frame.)</summary>
+        private bool OnCorner(Point local)
+        {
+            var a = Vm.S.Area;
+            double tol = 10 / Fit().k;
+            return Math.Abs(Math.Abs(local.X) - a.Width / 2) < tol && Math.Abs(Math.Abs(local.Y) - a.Height / 2) < tol;
+        }
+
+        /// <summary>Pull a centre onto the tablet's middle or against one of its edges when it is close.</summary>
+        internal static double Snap(double centre, double half, double size, double reach)
+        {
+            if (Math.Abs(centre - size / 2) < reach) return size / 2;
+            if (Math.Abs(centre - half) < reach) return half;
+            if (Math.Abs(centre - (size - half)) < reach) return size - half;
+            return centre;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            var (dx, dy) = e.Key switch
+            {
+                Key.Left => (-1.0, 0.0),
+                Key.Right => (1.0, 0.0),
+                Key.Up => (0.0, -1.0),
+                Key.Down => (0.0, 1.0),
+                _ => (0.0, 0.0),
+            };
+            if (Vm != null && _drag == Drag.None && (dx != 0 || dy != 0))
+            {
+                double step = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? 0.1 : 1; // mm
+                var a = Vm.S.Area;
+                Vm.SetArea(Math.Round(a.X + dx * step, 3), Math.Round(a.Y + dy * step, 3), a.Width, a.Height);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (Vm == null) return;
             var mm = ToMm(e.GetPosition(this));
             var local = ToAreaLocal(mm);
             var a = Vm.S.Area;
-            double handleTol = 10 / Fit().k;
-            if (Math.Abs(local.X - a.Width / 2) < handleTol && Math.Abs(local.Y - a.Height / 2) < handleTol)
+            Focus();
+            if (OnCorner(local))
             {
                 _drag = Drag.Resize;
                 _resizeCentre = new Point(a.X, a.Y);
@@ -207,8 +246,7 @@ namespace BetterTablet.UI
             {
                 var local = ToAreaLocal(mm);
                 var a0 = Vm.S.Area;
-                double tol = 10 / Fit().k;
-                Cursor = Math.Abs(local.X - a0.Width / 2) < tol && Math.Abs(local.Y - a0.Height / 2) < tol ? Cursors.SizeNWSE
+                Cursor = OnCorner(local) ? (local.X > 0 == local.Y > 0 ? Cursors.SizeNWSE : Cursors.SizeNESW)
                     : Math.Abs(local.X) <= a0.Width / 2 && Math.Abs(local.Y) <= a0.Height / 2 ? Cursors.SizeAll : Cursors.Arrow;
                 return;
             }
@@ -216,8 +254,15 @@ namespace BetterTablet.UI
             var a = Vm.S.Area;
             if (_drag == Drag.Move)
             {
-                Vm.SetArea(Math.Round(Math.Clamp(mm.X + _grabOffset.X, 0, TabletW), 3),
-                           Math.Round(Math.Clamp(mm.Y + _grabOffset.Y, 0, TabletH), 3), a.Width, a.Height);
+                double x = mm.X + _grabOffset.X, y = mm.Y + _grabOffset.Y;
+                if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0)
+                {
+                    var (halfW, halfH) = a.HalfBounds();
+                    double reach = 6 / Fit().k; // 6 px on screen
+                    x = Snap(x, halfW, TabletW, reach);
+                    y = Snap(y, halfH, TabletH, reach);
+                }
+                Vm.SetArea(Math.Round(x, 3), Math.Round(y, 3), a.Width, a.Height);
             }
             else
             {
