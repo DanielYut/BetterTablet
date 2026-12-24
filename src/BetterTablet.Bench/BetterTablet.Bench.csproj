@@ -16,6 +16,7 @@
     <Compile Include="../BetterTablet/Core/TabletDetector.cs" Link="Core/TabletDetector.cs" />
     <Compile Include="../BetterTablet/Core/TabletCache.cs" Link="Core/TabletCache.cs" />
     <Compile Include="../BetterTablet/Core/OsuDb.cs" Link="Core/OsuDb.cs" />
+    <Compile Include="../BetterTablet/Core/OsuConfig.cs" Link="Core/OsuConfig.cs" />
     <Compile Include="../BetterTablet/Core/TabletDevice.cs" Link="Core/TabletDevice.cs" />
     <Compile Include="../BetterTablet/Core/Hid.cs" Link="Core/Hid.cs" />
     <Compile Include="../BetterTablet/Core/Native.cs" Link="Core/Native.cs" />

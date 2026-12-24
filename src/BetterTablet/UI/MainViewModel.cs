@@ -672,6 +672,9 @@ namespace BetterTablet.UI
         public bool OsuNeedsFix => OsuChecks.Any(c => c.Level == CheckLevel.Bad && c.NeedsFix);
         private string _osuKey;
 
+        /// <summary>The monitor osu!'s window is on (looked up off the UI thread); null while osu! is not running.</summary>
+        public string OsuDevice { get; set; }
+
         public void RefreshOsuChecks(IList<MonitorInfo> monitors)
         {
             List<CheckItem> list = new();
@@ -685,7 +688,7 @@ namespace BetterTablet.UI
             {
                 try
                 {
-                    list = OsuConfig.Check(cfg, S.Display, monitors);
+                    list = OsuConfig.Check(cfg, S.Display, monitors, OsuDevice);
                     note = "";
                 }
                 catch (Exception e)

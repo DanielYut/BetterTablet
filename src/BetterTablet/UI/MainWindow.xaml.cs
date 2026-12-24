@@ -194,9 +194,14 @@ namespace BetterTablet.UI
             _scanningDrivers = true;
             try
             {
-                var (found, blocked) = await Task.Run(() => (DriverConflicts.FindRunning(), OsuConfig.BlocksOurInput()));
+                var (found, blocked, osuDevice) = await Task.Run(() => (DriverConflicts.FindRunning(), OsuConfig.BlocksOurInput(), OsuConfig.WindowMonitor()));
                 if (_vm.SetDriverConflicts(found) | _vm.SetOsuBlocksInput(blocked))
                     _vm.RefreshPcChecks();
+                if (osuDevice != _vm.OsuDevice)
+                {
+                    _vm.OsuDevice = osuDevice;
+                    _vm.RefreshOsuChecks(DisplayMapControl.Monitors);
+                }
             }
             catch (Exception ex) { Log.Write("掃描其他程式失敗：" + ex.Message); }
             finally { _scanningDrivers = false; }

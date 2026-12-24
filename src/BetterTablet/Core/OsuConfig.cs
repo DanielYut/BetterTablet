@@ -49,6 +49,22 @@ namespace BetterTablet.Core
             return blocked && Native.IsElevated(Environment.ProcessId) == false;
         }
 
+        /// <summary>
+        /// Device name of the monitor osu!'s window is on; null while it is not running. The cfg's "Display" number is
+        /// not used: how osu! counts monitors is not documented.
+        /// </summary>
+        public static string WindowMonitor()
+        {
+            string device = null;
+            foreach (var p in Process.GetProcessesByName("osu!"))
+            {
+                try { device ??= Native.MonitorOfWindow(p.MainWindowHandle); }
+                catch (InvalidOperationException) { } // it has just exited
+                p.Dispose();
+            }
+            return device;
+        }
+
         private static Process s_osu;
 
         /// <summary>
@@ -117,7 +133,7 @@ namespace BetterTablet.Core
             return map;
         }
 
-        public static List<CheckItem> Check(string cfgPath, DisplaySettings mapped, IList<MonitorInfo> monitors)
+        public static List<CheckItem> Check(string cfgPath, DisplaySettings mapped, IList<MonitorInfo> monitors, string osuDevice)
         {
             var cfg = Read(cfgPath);
             string Get(string k) => cfg.TryGetValue(k, out var v) ? v : null;
@@ -160,11 +176,9 @@ namespace BetterTablet.Core
                 FixKey = "Fullscreen", FixValue = "1",
             });
 
-            // osu! stores the monitor as the Windows display number (\\.\DISPLAYn).
-            var display = Get("Display");
-            var monitor = int.TryParse(display, out var n)
-                ? monitors.FirstOrDefault(m => m.Device.Equals($@"\\.\DISPLAY{n}", StringComparison.OrdinalIgnoreCase))
-                : null;
+            // Only while osu! is running: its window shows which monitor it really uses.
+            var monitor = osuDevice == null ? null
+                : monitors.FirstOrDefault(m => m.Device.Equals(osuDevice, StringComparison.OrdinalIgnoreCase));
             if (monitor != null)
             {
                 bool same = Math.Abs(mapped.Left - monitor.Left) < 1 && Math.Abs(mapped.Top - monitor.Top) < 1

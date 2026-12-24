@@ -356,6 +356,18 @@ namespace BetterTablet.Core
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEX info);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+        /// <summary>Device name of the monitor a window is on (for a minimized one: where it was before). Null if none.</summary>
+        public static string MonitorOfWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return null;
+            var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            var monitor = MonitorFromWindow(hwnd, 0 /* MONITOR_DEFAULTTONULL */);
+            return monitor != IntPtr.Zero && GetMonitorInfoW(monitor, ref mi) ? mi.szDevice : null;
+        }
+
         public static List<MonitorInfo> GetMonitors()
         {
             var list = new List<MonitorInfo>();

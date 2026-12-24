@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Numerics;
 using BetterTablet.Core;
 using OpenTabletDriver.Plugin.Tablet;
@@ -96,6 +97,7 @@ static class Tests
         Mapping();
         OsuDatabase();
         Keys();
+        OsuDisplay();
         Console.WriteLine(_fail == 0 ? "自我測試：全部通過" : $"自我測試：{_fail} 項失敗");
         return _fail;
     }
@@ -391,6 +393,24 @@ static class Tests
         Check("each tablet keeps its own tuning", v1.Filter.MinCutoff == 3);
         var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"HighPriority\":true}");
         Check("old default high priority is not carried over", !old.HighPriority);
+    }
+
+    // ---------------- osu!'s monitor ----------------
+    private static void OsuDisplay()
+    {
+        var left = new MonitorInfo { Index = 2, Device = @"\\.\DISPLAY5", Width = 1920, Height = 1080, Primary = true };
+        var right = new MonitorInfo { Index = 3, Device = @"\\.\DISPLAY1", Left = 1920, Width = 1920, Height = 1080 };
+        var mapped = new DisplaySettings { Left = 0, Top = 0, Width = 1920, Height = 1080 };
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "Display = 1\r\nMouseSpeed = 1\r\n");
+            CheckItem Item(string device) => OsuConfig.Check(path, mapped, new[] { left, right }, device).Find(c => c.Label.Contains("所在的螢幕"));
+            Check("osu! closed: its monitor is not guessed from the cfg", Item(null) == null);
+            Check("osu! on the mapped monitor is fine", Item(left.Device) is { Level: CheckLevel.Ok });
+            Check("osu! on another monitor is reported", Item(right.Device) is { Level: CheckLevel.Bad } bad && bad.OsuMonitor == right);
+        }
+        finally { File.Delete(path); }
     }
 
     // ---------------- key bindings ----------------
