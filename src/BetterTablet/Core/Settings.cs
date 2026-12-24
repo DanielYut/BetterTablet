@@ -34,9 +34,16 @@ namespace BetterTablet.Core
         /// <summary>Move the area back onto the tablet (its rotated bounding box); centred along a side it is too big for.</summary>
         public void KeepOnTablet(double tabletWidth, double tabletHeight)
         {
+            var (halfW, halfH) = HalfBounds();
+            X = KeepInside(X, halfW, tabletWidth);
+            Y = KeepInside(Y, halfH, tabletHeight);
+        }
+
+        /// <summary>Half the size of the rotated area's bounding box.</summary>
+        public (double Width, double Height) HalfBounds()
+        {
             double rad = Rotation * Math.PI / 180, cos = Math.Abs(Math.Cos(rad)), sin = Math.Abs(Math.Sin(rad));
-            X = KeepInside(X, (Width * cos + Height * sin) / 2, tabletWidth);
-            Y = KeepInside(Y, (Width * sin + Height * cos) / 2, tabletHeight);
+            return ((Width * cos + Height * sin) / 2, (Width * sin + Height * cos) / 2);
         }
 
         private static double KeepInside(double centre, double half, double size) =>
@@ -267,7 +274,11 @@ namespace BetterTablet.Core
         {
             Directory.CreateDirectory(Folder);
             var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+            using (var file = File.Create(tmp))
+            {
+                file.Write(JsonSerializer.SerializeToUtf8Bytes(this, Json));
+                file.Flush(flushToDisk: true); // on disk before it replaces the old file: a power cut leaves one or the other
+            }
             File.Move(tmp, FilePath, true);
         }
 

@@ -31,6 +31,48 @@ namespace BetterTablet.Core
         [DllImport("user32.dll")]
         public static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 
+        /// <summary>
+        /// A key's scan code and the matching KEYEVENTF_EXTENDEDKEY flag. Arrows, Insert/Delete, right Ctrl/Alt… share
+        /// their scan codes with the numpad and left-hand keys: only the flag tells a game which one it is.
+        /// </summary>
+        public static (ushort Scan, uint Flag) KeyCode(ushort vk)
+        {
+            uint code = MapVirtualKeyW(vk, 4 /* MAPVK_VK_TO_VSC_EX */);
+            // Page Up … Down arrow, Insert, Delete: Windows answers with the numpad's key, without the E0 prefix.
+            bool navigation = vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E;
+            return ((ushort)(code & 0xFF), navigation || (code & 0xFF00) == 0xE000 ? KEYEVENTF_EXTENDEDKEY : 0);
+        }
+
+        // ---------------- Elevation ----------------
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int length, out int needed);
+
+        /// <summary>Does the process run as administrator? Null if that cannot be told (e.g. it has just exited).</summary>
+        public static bool? IsElevated(int pid)
+        {
+            const int AccessDenied = 5;
+            var process = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+            if (process == IntPtr.Zero) return null;
+            try
+            {
+                // Windows does not let a normal process look at an administrator's token: that is an answer too.
+                if (!OpenProcessToken(process, 0x8 /* TOKEN_QUERY */, out var token))
+                    return Marshal.GetLastWin32Error() == AccessDenied ? true : null;
+                try { return GetTokenInformation(token, 20 /* TokenElevation */, out int elevated, sizeof(int), out _) ? elevated != 0 : null; }
+                finally { CloseHandle(token); }
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+
         // ---------------- Metrics ----------------
         public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
 
@@ -313,6 +355,18 @@ namespace BetterTablet.Core
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEX info);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+        /// <summary>Device name of the monitor a window is on (for a minimized one: where it was before). Null if none.</summary>
+        public static string MonitorOfWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return null;
+            var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+            var monitor = MonitorFromWindow(hwnd, 0 /* MONITOR_DEFAULTTONULL */);
+            return monitor != IntPtr.Zero && GetMonitorInfoW(monitor, ref mi) ? mi.szDevice : null;
+        }
 
         public static List<MonitorInfo> GetMonitors()
         {

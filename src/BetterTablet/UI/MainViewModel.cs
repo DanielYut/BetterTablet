@@ -46,6 +46,7 @@ namespace BetterTablet.UI
                 Save();
             };
             UseMonitorLayout(Native.GetMonitors(), startup: true);
+            ForgetAreaHistory();
             _engine.Apply(S);
             RefreshTuneInfo();
         }
@@ -73,6 +74,7 @@ namespace BetterTablet.UI
             _suppress = true;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
             _suppress = false;
+            RecordArea();
             _engine.Apply(S);
             _saveTimer.Stop(); _saveTimer.Start();
             AreaChanged?.Invoke();
@@ -110,6 +112,7 @@ namespace BetterTablet.UI
                 }
                 ClampAreaToTablet();
                 RefreshAll();
+                ForgetAreaHistory();
             }
             else
             {
@@ -210,7 +213,7 @@ namespace BetterTablet.UI
             RefreshTuneInfo();
         }
 
-        /// <summary>Called twice a second with the engine's measurements.</summary>
+        /// <summary>Called regularly (twice a second while the window is open) with the engine's measurements.</summary>
         public void UpdateMeasurement(TabletMeasurement m)
         {
             _measure = m;
@@ -378,11 +381,61 @@ namespace BetterTablet.UI
         {
             if (S.Filter.AutoTuned) _retunePending = true;
             _tuneInfoDirty = true;
-            S.Area.KeepOnTablet(TabletWidthMm, TabletHeightMm);
+            if (!_undoing) S.Area.KeepOnTablet(TabletWidthMm, TabletHeightMm);
+            RecordArea();
             // One value can move the others (aspect ratio, tablet edges).
-            Notify(nameof(AreaX)); Notify(nameof(AreaY)); Notify(nameof(AreaWidth)); Notify(nameof(AreaHeight));
+            Notify(nameof(AreaX)); Notify(nameof(AreaY)); Notify(nameof(AreaWidth)); Notify(nameof(AreaHeight)); Notify(nameof(AreaRotation));
             Changed(name);
             AreaChanged?.Invoke();
+        }
+
+        // ---- undo ----
+        private const int UndoLimit = 50, UndoPauseMs = 700;
+        private readonly List<AreaState> _undo = new();
+        private AreaState _lastArea;
+        private long _lastAreaEdit;
+        private bool _undoing;
+
+        private readonly record struct AreaState(double X, double Y, double Width, double Height, double Rotation);
+        private AreaState AreaNow => new(S.Area.X, S.Area.Y, S.Area.Width, S.Area.Height, S.Area.Rotation);
+
+        public bool CanUndoArea => _undo.Count > 0;
+
+        /// <summary>Remember the area before this edit. A drag (edits in quick succession) counts as one step.</summary>
+        private void RecordArea()
+        {
+            var now = AreaNow;
+            if (now == _lastArea) return;
+            long t = Environment.TickCount64;
+            if (!_undoing && (_undo.Count == 0 || t - _lastAreaEdit > UndoPauseMs))
+            {
+                if (_undo.Count == UndoLimit) _undo.RemoveAt(0);
+                _undo.Add(_lastArea);
+                Notify(nameof(CanUndoArea));
+            }
+            _lastArea = now;
+            _lastAreaEdit = t;
+        }
+
+        /// <summary>Another tablet or display: areas from before do not belong to it.</summary>
+        private void ForgetAreaHistory()
+        {
+            _lastArea = AreaNow;
+            _undo.Clear();
+            Notify(nameof(CanUndoArea));
+        }
+
+        public void UndoArea()
+        {
+            if (_undo.Count == 0) return;
+            var a = _undo[^1];
+            _undo.RemoveAt(_undo.Count - 1);
+            _undoing = true;
+            S.Area.Rotation = a.Rotation;
+            SetArea(a.X, a.Y, a.Width, a.Height);
+            _undoing = false;
+            _lastAreaEdit = 0; // the next edit is a step of its own
+            Notify(nameof(CanUndoArea));
         }
 
         public double AreaWidth
@@ -454,9 +507,7 @@ namespace BetterTablet.UI
             KeepAspect();
         }
 
-        private readonly record struct AreaRect(double X, double Y, double Width, double Height);
-        private AreaRect AreaNow => new(S.Area.X, S.Area.Y, S.Area.Width, S.Area.Height);
-        private (AreaSettings Area, AreaRect Before, AreaRect After)? _displayFit;
+        private (AreaSettings Area, AreaState Before, AreaState After)? _displayFit;
 
         /// <summary>
         /// Match the area to the display's shape. A portrait monitor may need a smaller, moved area: going back to the
@@ -464,7 +515,7 @@ namespace BetterTablet.UI
         /// </summary>
         private void KeepAspect()
         {
-            if (!LockAspect) { AreaEdited(nameof(AreaWidth)); return; }
+            if (!LockAspect) { AreaEdited(nameof(AreaWidth)); ForgetAreaHistory(); return; }
             var a = S.Area;
             var before = AreaNow;
             if (_displayFit is { } fit && ReferenceEquals(fit.Area, a) && fit.After == before)
@@ -474,6 +525,7 @@ namespace BetterTablet.UI
             }
             AreaWidth = before.Width;
             _displayFit = (a, before, AreaNow);
+            ForgetAreaHistory();
         }
 
         // =====================================================================================
@@ -545,9 +597,27 @@ namespace BetterTablet.UI
             return true;
         }
 
+        private bool _osuBlocksInput;
+
+        /// <summary>osu! runs as administrator and we do not (checked off the UI thread). Returns true when it changed.</summary>
+        public bool SetOsuBlocksInput(bool blocks)
+        {
+            if (blocks == _osuBlocksInput) return false;
+            _osuBlocksInput = blocks;
+            if (blocks) Log.Write("osu! 以系統管理員身分執行：Windows 會擋掉送給它的游標與按鍵");
+            return true;
+        }
+
         public void RefreshPcChecks()
         {
             var list = new List<CheckItem>();
+            if (_osuBlocksInput)
+                list.Add(new CheckItem
+                {
+                    Label = "osu! 以系統管理員身分執行",
+                    Value = "Windows 會擋掉送給它的游標與點擊：請關掉 osu!，改用一般方式開啟（或也用系統管理員身分執行 BetterTablet）",
+                    Level = CheckLevel.Bad,
+                });
             if (_conflicts.Count > 0)
                 list.Add(new CheckItem
                 {
@@ -602,6 +672,9 @@ namespace BetterTablet.UI
         public bool OsuNeedsFix => OsuChecks.Any(c => c.Level == CheckLevel.Bad && c.NeedsFix);
         private string _osuKey;
 
+        /// <summary>The monitor osu!'s window is on (looked up off the UI thread); null while osu! is not running.</summary>
+        public string OsuDevice { get; set; }
+
         public void RefreshOsuChecks(IList<MonitorInfo> monitors)
         {
             List<CheckItem> list = new();
@@ -615,7 +688,7 @@ namespace BetterTablet.UI
             {
                 try
                 {
-                    list = OsuConfig.Check(cfg, S.Display, monitors);
+                    list = OsuConfig.Check(cfg, S.Display, monitors, OsuDevice);
                     note = "";
                 }
                 catch (Exception e)

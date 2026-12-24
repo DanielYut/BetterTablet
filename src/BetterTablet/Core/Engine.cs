@@ -78,7 +78,7 @@ namespace BetterTablet.Core
             set { lock (_lock) { _pause = value; if (value) { ReleaseAll(); Flush(); } } }
         }
 
-        private readonly record struct Binding(ButtonAction Action, ushort Vk, ushort Scan, int Slot);
+        private readonly record struct Binding(ButtonAction Action, ushort Vk, ushort Scan, uint KeyFlag, int Slot);
 
         // What we are holding down right now, kept statically so a crash handler can still release it
         // (otherwise Windows would keep e.g. the left button pressed after a crash).
@@ -102,7 +102,9 @@ namespace BetterTablet.Core
                     if (vk == 0) continue;
                     var key = new Native.INPUT { type = Native.INPUT_KEYBOARD };
                     key.u.ki.wVk = (ushort)vk;
-                    key.u.ki.dwFlags = Native.KEYEVENTF_KEYUP;
+                    var (scan, flag) = Native.KeyCode((ushort)vk);
+                    key.u.ki.wScan = scan;
+                    key.u.ki.dwFlags = flag | Native.KEYEVENTF_KEYUP;
                     inputs[n++] = key;
                 }
                 if (n > 0) Native.SendInput((uint)n, inputs, sizeof(Native.INPUT));
@@ -213,13 +215,14 @@ namespace BetterTablet.Core
         {
             var action = b?.Action ?? ButtonAction.None;
             if (action != ButtonAction.Key)
-                return new Binding(action, 0, 0, slot);
+                return new Binding(action, 0, 0, 0, slot);
             if (Enum.TryParse<System.Windows.Input.Key>(b.Key, true, out var key) && key != System.Windows.Input.Key.None)
             {
                 ushort vk = (ushort)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
-                return new Binding(action, vk, (ushort)Native.MapVirtualKeyW(vk, 0), slot);
+                var (scan, flag) = Native.KeyCode(vk);
+                return new Binding(action, vk, scan, flag, slot);
             }
-            return new Binding(ButtonAction.None, 0, 0, slot);
+            return new Binding(ButtonAction.None, 0, 0, 0, slot);
         }
 
         public TabletMeasurement GetMeasurement()
@@ -241,19 +244,23 @@ namespace BetterTablet.Core
         // =====================================================================================
         //  HID read thread
         // =====================================================================================
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void ReadLoop()
         {
             var mm = Native.SetupLatencyCriticalThread();
+            int searches = 0;
             try
             {
                 while (_running)
                 {
                     if (_device == null && !Connect())
                     {
-                        _devicesChanged.WaitOne(1000); // plugged in -> reconnect immediately, otherwise retry every second
+                        // Plugged in -> reconnect immediately. Otherwise retry every second, and after a while only every
+                        // 5 s: each try lists every process. While OTD holds the tablet, keep looking for it to close.
+                        bool often = Status == EngineStatus.BlockedByOtd || ++searches < 15;
+                        if (_devicesChanged.WaitOne(often ? 1000 : 5000)) searches = 0;
                         continue;
                     }
+                    searches = 0;
 
                     try
                     {
@@ -380,7 +387,6 @@ namespace BetterTablet.Core
             return p.Length > 0;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void HandleReport(in PenReport r, double nowMs)
         {
             PressureFraction = r.InRange ? (float)(r.Pressure / _maxPressure) : 0f;
@@ -439,7 +445,6 @@ namespace BetterTablet.Core
             else _upsampleWake.Reset();
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void UpsampleLoop()
         {
             var mm = Native.SetupLatencyCriticalThread();
@@ -459,7 +464,7 @@ namespace BetterTablet.Core
                     // Pen away or upsampling off: sleep instead of waking 1000x/s (saves battery, frees the CPU).
                     if (!_upsampleWake.IsSet)
                     {
-                        _upsampleWake.Wait(250);
+                        _upsampleWake.Wait(5000); // set when the pen arrives and on exit
                         continue;
                     }
 
@@ -522,7 +527,6 @@ namespace BetterTablet.Core
             return u >= 0 && u <= 1 && v >= 0 && v <= 1;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void QueueMove(Vector2 mmPos)
         {
             OutMmX = mmPos.X; OutMmY = mmPos.Y;
@@ -592,7 +596,7 @@ namespace BetterTablet.Core
                     input.type = Native.INPUT_KEYBOARD;
                     input.u.ki.wVk = b.Vk;
                     input.u.ki.wScan = b.Scan;
-                    input.u.ki.dwFlags = down ? 0 : Native.KEYEVENTF_KEYUP;
+                    input.u.ki.dwFlags = b.KeyFlag | (down ? 0 : Native.KEYEVENTF_KEYUP);
                     Volatile.Write(ref s_heldKeys[b.Slot], down ? b.Vk : 0);
                     break;
                 default:

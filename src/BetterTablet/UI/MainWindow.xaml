@@ -55,6 +55,11 @@
             <Setter Property="Padding" Value="10,4"/>
             <Setter Property="Margin" Value="0,0,6,0"/>
             <Setter Property="FontSize" Value="12"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <!-- Segmented choice (feel presets): the active one is filled -->
@@ -179,16 +184,29 @@
             </StackPanel>
         </Grid>
 
-        <!-- OpenTabletDriver is holding the tablet -->
-        <Border x:Name="OtdBanner" Grid.Row="1" Visibility="Collapsed" Background="#3A1F2C" BorderBrush="{StaticResource Accent}" BorderThickness="1"
-                CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
-            <Grid>
-                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,170,0">
-                    <Run Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/><Run Text="　兩個驅動同時讀板子會讓游標亂跳" Foreground="{StaticResource Sub}"/>
-                </TextBlock>
-                <Button Content="關閉 OTD 並接管" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="CloseOtd_Click"/>
-            </Grid>
-        </Border>
+        <StackPanel Grid.Row="1">
+            <!-- OpenTabletDriver is holding the tablet -->
+            <Border x:Name="OtdBanner" Visibility="Collapsed" Background="#3A1F2C" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
+                <Grid>
+                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,170,0">
+                        <Run Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/><Run Text="　兩個驅動同時讀板子會讓游標亂跳" Foreground="{StaticResource Sub}"/>
+                    </TextBlock>
+                    <Button Content="關閉 OTD 並接管" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="CloseOtd_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- Paused from the tray menu: otherwise it looks as if the driver were broken -->
+            <Border x:Name="PauseBanner" Visibility="Collapsed" Background="{StaticResource Card2}" BorderBrush="{StaticResource Accent2}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
+                <Grid>
+                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,120,0">
+                        <Run Text="游標輸出已暫停" FontWeight="SemiBold"/><Run Text="　筆不會移動游標，也不會點擊" Foreground="{StaticResource Sub}"/>
+                    </TextBlock>
+                    <Button Content="恢復輸出" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="Resume_Click"/>
+                </Grid>
+            </Border>
+        </StackPanel>
 
         <!-- Only real problems (red items) -->
         <Border Grid.Row="2" Visibility="{Binding HasIssues, Converter={StaticResource BoolVis}}" Background="#3A1F2C" BorderBrush="{StaticResource Accent}"
@@ -225,6 +243,7 @@
                     <Grid>
                         <TextBlock Text="螢幕與範圍" Style="{StaticResource H1}"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <Button Content="復原" Style="{StaticResource Pill}" Click="UndoArea_Click" IsEnabled="{Binding CanUndoArea}" ToolTip="復原上一次的範圍調整（Ctrl+Z）"/>
                             <Button Content="置中" Style="{StaticResource Pill}" Click="CenterArea_Click"/>
                             <Button Content="全板" Style="{StaticResource Pill}" Margin="0" Click="FullArea_Click"/>
                         </StackPanel>
@@ -288,7 +307,7 @@
                                 <TextBlock Text="筆尖" Style="{StaticResource RowLabel}"/>
                                 <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectedValue="{Binding TipAction}"/>
-                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding TipKey}" Tag="tip" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding TipKey}" Tag="tip" IsReadOnly="True" PreviewKeyDown="KeyCapture" InputMethod.IsInputMethodEnabled="False"
                                          ToolTip="點一下再按想要的鍵" Visibility="{Binding TipAction, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
                             </Grid>
                             <Grid Margin="0,3">
@@ -296,7 +315,7 @@
                                 <TextBlock Text="筆身下鍵" Style="{StaticResource RowLabel}"/>
                                 <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectedValue="{Binding Pen1Action}"/>
-                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen1Key}" Tag="pen1" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen1Key}" Tag="pen1" IsReadOnly="True" PreviewKeyDown="KeyCapture" InputMethod.IsInputMethodEnabled="False"
                                          ToolTip="點一下再按想要的鍵" Visibility="{Binding Pen1Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
                             </Grid>
                             <Grid Margin="0,3">
@@ -304,7 +323,7 @@
                                 <TextBlock Text="筆身上鍵" Style="{StaticResource RowLabel}"/>
                                 <ComboBox Grid.Column="1" ItemsSource="{x:Static ui:MainViewModel.ActionOptions}" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectedValue="{Binding Pen2Action}"/>
-                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen2Key}" Tag="pen2" IsReadOnly="True" PreviewKeyDown="KeyCapture"
+                                <TextBox Grid.Column="2" Width="74" Height="30" Margin="10,0,0,0" Text="{Binding Pen2Key}" Tag="pen2" IsReadOnly="True" PreviewKeyDown="KeyCapture" InputMethod.IsInputMethodEnabled="False"
                                          ToolTip="點一下再按想要的鍵" Visibility="{Binding Pen2Action, Converter={StaticResource IsKey}}" TextAlignment="Center"/>
                             </Grid>
                         </StackPanel>
@@ -490,5 +509,12 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
+
+        <!-- Short notices, over the page: the status line above keeps showing the tablet -->
+        <Border x:Name="ToastBox" Grid.Row="3" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14"
+                MaxWidth="640" Background="{StaticResource Card2}" BorderBrush="{StaticResource Accent2}" BorderThickness="1" CornerRadius="8"
+                Padding="16,10" Cursor="Hand" ToolTip="點一下關閉" MouseLeftButtonUp="Toast_Click">
+            <TextBlock x:Name="ToastText" TextWrapping="Wrap"/>
+        </Border>
     </Grid>
 </Window>

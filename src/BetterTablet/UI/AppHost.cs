@@ -20,6 +20,7 @@ namespace BetterTablet.UI
 
         private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
         private readonly DispatcherTimer _measureTimer;
+        private static readonly TimeSpan MeasureInTray = TimeSpan.FromSeconds(2), MeasureInWindow = TimeSpan.FromMilliseconds(500);
         private MainWindow _window;
         private TrayIcon _tray;
         private readonly DiscordPresence _discord;
@@ -48,11 +49,11 @@ namespace BetterTablet.UI
             Engine.Start();
 
             // Measurements keep feeding auto-tuning whether or not the window is open.
-            _measureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _measureTimer = new DispatcherTimer { Interval = MeasureInTray };
             _measureTimer.Tick += (_, _) =>
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
-                if (_tray != null) _tray.Text = "BetterTablet - " + Engine.StatusText;
+                if (_tray != null) _tray.Text = "BetterTablet - " + (Engine.PauseOutput ? "游標輸出已暫停" : Engine.StatusText);
                 UpdateDiscord();
             };
             _measureTimer.Start();
@@ -82,6 +83,7 @@ namespace BetterTablet.UI
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 _window = new MainWindow(this);
                 _window.Closed += (_, _) => OnWindowClosed();
+                _measureTimer.Interval = MeasureInWindow;
             }
             _window.Show();
             if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
@@ -96,6 +98,7 @@ namespace BetterTablet.UI
         {
             _window = null;
             if (_exiting) return;
+            _measureTimer.Interval = MeasureInTray;
             if (!Vm.S.TrayHintShown)
             {
                 Vm.S.TrayHintShown = true;
@@ -133,11 +136,12 @@ namespace BetterTablet.UI
         }
 
         // ---------------- Discord ----------------
-        private int _discordTick;
+        private long _nextSongCheck;
+        private bool _checkingSong;
         private string _song;
         private string _songLine;
 
-        /// <summary>The tablet, plus the map being played in osu! (checked every 2 s, only while the status is on).</summary>
+        /// <summary>The tablet, plus the map being played in osu! (checked only while the status is on).</summary>
         private void UpdateDiscord()
         {
             var tablet = Engine.Tablet;
@@ -148,18 +152,28 @@ namespace BetterTablet.UI
                 _song = null;
                 return;
             }
-            if (_discordTick++ % 4 == 0)
+            if (!_checkingSong && Environment.TickCount64 >= _nextSongCheck) CheckSong();
+            // Tablet on the first line, the map (if one is being played) under it.
+            _discord.Update(true, tablet.Name, _song == null ? null : _songLine ?? Shorten(_song, null));
+        }
+
+        /// <summary>Every 2 s while osu! runs, every 10 s while it does not (finding it means listing every process).</summary>
+        private void CheckSong()
+        {
+            _checkingSong = true;
+            System.Threading.Tasks.Task.Run(() =>
             {
-                var song = OsuConfig.NowPlaying();
-                if (song != _song)
+                var song = OsuConfig.NowPlaying(out bool running);
+                _dispatcher.BeginInvoke(() =>
                 {
+                    _checkingSong = false;
+                    _nextSongCheck = Environment.TickCount64 + (running ? 2000 : 10000);
+                    if (song == _song || !Vm.S.DiscordPresence) return;
                     _song = song;
                     _songLine = null;
                     if (song != null) LookUpSong(song);
-                }
-            }
-            // Tablet on the first line, the map (if one is being played) under it.
-            _discord.Update(true, tablet.Name, _song == null ? null : _songLine ?? Shorten(_song, null));
+                });
+            });
         }
 
         private static string Shorten(string song, OsuDb.Entry e)

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using HidSharp;
@@ -222,7 +221,6 @@ namespace BetterTablet.Core
         }
 
         /// <summary>Blocks until the next report arrives.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public ReportKind Read(out PenReport report)
         {
             int n;
@@ -246,7 +244,6 @@ namespace BetterTablet.Core
         }
 
         /// <summary>Turn any OpenTabletDriver report type into our pen report.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public static ReportKind Classify(IDeviceReport parsed, out PenReport report)
         {
             report = default;

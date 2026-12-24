@@ -35,15 +35,47 @@ namespace BetterTablet.Core
             return p.Length > 0;
         }
 
+        /// <summary>
+        /// osu! runs as administrator and BetterTablet does not: Windows then silently drops everything we send to it.
+        /// </summary>
+        public static bool BlocksOurInput()
+        {
+            bool blocked = false;
+            foreach (var p in Process.GetProcessesByName("osu!"))
+            {
+                blocked |= Native.IsElevated(p.Id) == true;
+                p.Dispose();
+            }
+            return blocked && Native.IsElevated(Environment.ProcessId) == false;
+        }
+
+        /// <summary>
+        /// Device name of the monitor osu!'s window is on; null while it is not running. The cfg's "Display" number is
+        /// not used: how osu! counts monitors is not documented.
+        /// </summary>
+        public static string WindowMonitor()
+        {
+            string device = null;
+            foreach (var p in Process.GetProcessesByName("osu!"))
+            {
+                try { device ??= Native.MonitorOfWindow(p.MainWindowHandle); }
+                catch (InvalidOperationException) { } // it has just exited
+                p.Dispose();
+            }
+            return device;
+        }
+
         private static Process s_osu;
 
         /// <summary>
         /// The map being played, from osu!'s window title ("osu!  - Artist - Title [Difficulty]" while playing, just
         /// "osu!" in the menus). Only the title Windows shows in the taskbar: osu! itself is never read or touched.
-        /// Null when osu! is not running or nothing is being played.
+        /// Null when osu! is not running or nothing is being played. Takes a few ms while osu! is not running (it lists
+        /// every process), so call it off the UI thread, one call at a time.
         /// </summary>
-        public static string NowPlaying()
+        public static string NowPlaying(out bool running)
         {
+            running = false;
             try
             {
                 if (s_osu == null || s_osu.HasExited)
@@ -55,6 +87,7 @@ namespace BetterTablet.Core
                     if (all.Length == 0) return null;
                     s_osu = all[0];
                 }
+                running = true;
                 s_osu.Refresh();
                 return ParseTitle(s_osu.MainWindowTitle);
             }
@@ -100,7 +133,7 @@ namespace BetterTablet.Core
             return map;
         }
 
-        public static List<CheckItem> Check(string cfgPath, DisplaySettings mapped, IList<MonitorInfo> monitors)
+        public static List<CheckItem> Check(string cfgPath, DisplaySettings mapped, IList<MonitorInfo> monitors, string osuDevice)
         {
             var cfg = Read(cfgPath);
             string Get(string k) => cfg.TryGetValue(k, out var v) ? v : null;
@@ -143,11 +176,9 @@ namespace BetterTablet.Core
                 FixKey = "Fullscreen", FixValue = "1",
             });
 
-            // osu! stores the monitor as the Windows display number (\\.\DISPLAYn).
-            var display = Get("Display");
-            var monitor = int.TryParse(display, out var n)
-                ? monitors.FirstOrDefault(m => m.Device.Equals($@"\\.\DISPLAY{n}", StringComparison.OrdinalIgnoreCase))
-                : null;
+            // Only while osu! is running: its window shows which monitor it really uses.
+            var monitor = osuDevice == null ? null
+                : monitors.FirstOrDefault(m => m.Device.Equals(osuDevice, StringComparison.OrdinalIgnoreCase));
             if (monitor != null)
             {
                 bool same = Math.Abs(mapped.Left - monitor.Left) < 1 && Math.Abs(mapped.Top - monitor.Top) < 1

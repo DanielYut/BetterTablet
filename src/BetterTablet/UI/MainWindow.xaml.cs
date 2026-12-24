@@ -72,6 +72,7 @@ namespace BetterTablet.UI
 
             AdvancedToggle.Checked += (_, _) => ShowAdvanced(true);
             AdvancedToggle.Unchecked += (_, _) => ShowAdvanced(false);
+            _toastTimer.Tick += (_, _) => HideToast();
             SourceInitialized += (_, _) => UseDarkTitleBar();
             Closed += (_, _) => Release();
             RefreshChecks();
@@ -153,11 +154,8 @@ namespace BetterTablet.UI
             _statsWatch.Restart();
             var st = _engine.TakeStats(Math.Max(secs, 0.001));
 
-            if (!_toastActive || DateTime.UtcNow > _toastUntil)
-            {
-                _toastActive = false;
-                SetText(StatusText, _engine.StatusText);
-            }
+            if (StatusText.Text != _engine.StatusText)
+                StatusText.ToolTip = StatusText.Text = _engine.StatusText; // the line may be cut off: full text on hover
             StatusDot.Fill = _engine.Status switch
             {
                 EngineStatus.Connected => ConnectedBrush,
@@ -165,6 +163,7 @@ namespace BetterTablet.UI
                 _ => Brushes.Orange,
             };
             OtdBanner.Visibility = _engine.Status == EngineStatus.BlockedByOtd ? Visibility.Visible : Visibility.Collapsed;
+            PauseBanner.Visibility = _engine.PauseOutput ? Visibility.Visible : Visibility.Collapsed;
 
             if (_advanced)
             {
@@ -195,11 +194,16 @@ namespace BetterTablet.UI
             _scanningDrivers = true;
             try
             {
-                var found = await Task.Run(DriverConflicts.FindRunning);
-                if (_vm.SetDriverConflicts(found))
+                var (found, blocked, osuDevice) = await Task.Run(() => (DriverConflicts.FindRunning(), OsuConfig.BlocksOurInput(), OsuConfig.WindowMonitor()));
+                if (_vm.SetDriverConflicts(found) | _vm.SetOsuBlocksInput(blocked))
                     _vm.RefreshPcChecks();
+                if (osuDevice != _vm.OsuDevice)
+                {
+                    _vm.OsuDevice = osuDevice;
+                    _vm.RefreshOsuChecks(DisplayMapControl.Monitors);
+                }
             }
-            catch (Exception ex) { Log.Write("掃描其他驅動失敗：" + ex.Message); }
+            catch (Exception ex) { Log.Write("掃描其他程式失敗：" + ex.Message); }
             finally { _scanningDrivers = false; }
         }
 
@@ -214,11 +218,19 @@ namespace BetterTablet.UI
         // ---------------- buttons ----------------
         private void Preset_Click(object sender, RoutedEventArgs e) => _vm.ApplyPreset((string)((FrameworkElement)sender).Tag);
 
+        private void Resume_Click(object sender, RoutedEventArgs e)
+        {
+            _engine.PauseOutput = false;
+            PauseBanner.Visibility = Visibility.Collapsed;
+        }
+
         private void Redetect_Click(object sender, RoutedEventArgs e)
         {
             _engine.Redetect();
             ShowToast("重新偵測板子中…");
         }
+
+        private void UndoArea_Click(object sender, RoutedEventArgs e) => _vm.UndoArea();
 
         private void CenterArea_Click(object sender, RoutedEventArgs e)
         {
@@ -254,7 +266,15 @@ namespace BetterTablet.UI
             DisplayMapControl.InvalidateVisual();
         }
 
-        private void CloseOtd_Click(object sender, RoutedEventArgs e)
+        private async void CloseOtd_Click(object sender, RoutedEventArgs e)
+        {
+            ShowToast("正在關閉 OpenTabletDriver…");
+            await Task.Run(CloseOtd); // waits for it to exit
+            _engine.Redetect();
+            ShowToast("已關閉 OpenTabletDriver，正在接管板子…");
+        }
+
+        private static void CloseOtd()
         {
             foreach (var name in new[] { "OpenTabletDriver.UX.Wpf", "OpenTabletDriver.Daemon", "OpenTabletDriver.Console" })
             {
@@ -264,7 +284,6 @@ namespace BetterTablet.UI
                     p.Dispose();
                 }
             }
-            ShowToast("已關閉 OpenTabletDriver，正在接管板子…");
         }
 
         private void LaunchOsu_Click(object sender, RoutedEventArgs e) => _host.LaunchOsu(quiet: false);
@@ -278,12 +297,24 @@ namespace BetterTablet.UI
                 box.SelectAll();
                 e.Handled = true;
             }
+            else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && !_advanced)
+            {
+                _vm.UndoArea(); // a text box with something of its own to undo has handled the key already
+                e.Handled = true;
+            }
             base.OnKeyDown(e);
         }
 
         private void KeyCapture(object sender, KeyEventArgs e)
         {
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            // Alt combinations, input methods (e.g. Zhuyin) and dead keys hide the real key behind a placeholder.
+            var key = e.Key switch
+            {
+                Key.System => e.SystemKey,
+                Key.ImeProcessed => e.ImeProcessedKey,
+                Key.DeadCharProcessed => e.DeadCharProcessedKey,
+                _ => e.Key,
+            };
             if (key == Key.Tab) return;
             e.Handled = true;
             if (key == Key.Escape || key == Key.Back) key = Key.None;
@@ -296,18 +327,26 @@ namespace BetterTablet.UI
             }
         }
 
-        private bool _toastActive;
-        private DateTime _toastUntil;
+        private readonly DispatcherTimer _toastTimer = new();
 
-        /// <summary>Show a short notice in the status line for a few seconds, then the live status takes over again.</summary>
+        /// <summary>Show a short notice at the bottom of the window; longer texts stay longer. A click closes it.</summary>
         public void ShowToast(string text)
         {
             if (string.IsNullOrEmpty(text) || _closed) return;
-            StatusText.Text = text;
-            StatusText.ToolTip = text;
-            _toastActive = true;
-            _toastUntil = DateTime.UtcNow.AddSeconds(4);
+            ToastText.Text = text;
+            ToastBox.Visibility = Visibility.Visible;
+            _toastTimer.Stop();
+            _toastTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(2 + text.Length * 0.12, 4, 12));
+            _toastTimer.Start();
         }
+
+        private void HideToast()
+        {
+            _toastTimer.Stop();
+            ToastBox.Visibility = Visibility.Collapsed;
+        }
+
+        private void Toast_Click(object sender, MouseButtonEventArgs e) => HideToast();
 
         // ---------------- lifecycle ----------------
         protected override void OnClosing(CancelEventArgs e)
@@ -328,6 +367,7 @@ namespace BetterTablet.UI
             UpdateLiveMode();
             _slowLiveTimer.Stop();
             _statsTimer.Stop();
+            _toastTimer.Stop();
             _vm.AreaChanged -= OnAreaChanged;
             AreaEditorControl.Vm = null;
             AreaEditorControl.Engine = null;

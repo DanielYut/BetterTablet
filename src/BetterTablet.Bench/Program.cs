@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Numerics;
 using BetterTablet.Core;
 using OpenTabletDriver.Plugin.Tablet;
@@ -89,10 +90,14 @@ static class Tests
         Database();
         Parsing();
         Core();
+        Motion();
         Noise();
         Tuning();
         Profiles();
         Mapping();
+        OsuDatabase();
+        Keys();
+        OsuDisplay();
         Console.WriteLine(_fail == 0 ? "自我測試：全部通過" : $"自我測試：{_fail} 項失敗");
         return _fail;
     }
@@ -239,6 +244,56 @@ static class Tests
         }
     }
 
+    // ---------------- motion model ----------------
+    private static void Motion()
+    {
+        // Clean samples of a circle: between reports and with prediction the output must stay close to the real path,
+        // and catching up the velocity's age must be what makes it so.
+        const double Period = 7.5, Radius = 30, Turn = 400;
+        double Error(float turnCatchUp)
+        {
+            var core = new LowLatencyCore { StabilizerEnabled = false, PredictionMs = 5, PredictionMaxMm = 10, TurnCatchUp = turnCatchUp };
+            Vector2 At(double t) => new((float)(Radius * Math.Cos(t / Turn * 2 * Math.PI)), (float)(Radius * Math.Sin(t / Turn * 2 * Math.PI)));
+            double worst = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                double t = i * Period;
+                core.Push(At(t), t);
+                for (int k = 0; k < 7 && i > 50; k++)
+                    worst = Math.Max(worst, (core.Output(t + k) - At(t + k + 5)).Length());
+            }
+            return worst;
+        }
+        double with = Error(1), without = Error(0);
+        Check($"circle followed closely ({with:F3} mm, without catch-up {without:F3} mm)", with < 0.1 && with < without / 3);
+
+        // A pen that does not move at all (identical reports), then moves: always a finite position.
+        var idle = new LowLatencyCore();
+        bool finite = true;
+        for (int i = 0; i < 60; i++)
+        {
+            idle.Push(new Vector2(i < 40 ? 20 : 20 + (i - 40) * 0.5f, 10), i * Period);
+            var o = idle.Output(i * Period + 3);
+            finite &= float.IsFinite(o.X) && float.IsFinite(o.Y);
+        }
+        Check("identical reports keep the output finite", finite);
+
+        // Braking to a stop: the output must not end up beyond the stop by more than it did without the catch-up.
+        double Overshoot(float brakeCatchUp)
+        {
+            var core = new LowLatencyCore { StabilizerEnabled = false, PredictionMs = 5, PredictionMaxMm = 10, BrakeCatchUp = brakeCatchUp };
+            double worst = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                double t = i * Period, u = Math.Min(t / 130, 1);
+                core.Push(new Vector2((float)(40 * u * u * u * (10 - 15 * u + 6 * u * u)), 0), t);
+                for (int k = 0; k < 7; k++) worst = Math.Max(worst, core.Output(t + k).X - 40);
+            }
+            return worst;
+        }
+        Check($"braking overshoots no more ({Overshoot(0.5f):F3} mm, before {Overshoot(0):F3} mm)", Overshoot(0.5f) <= Overshoot(0) + 1e-4);
+    }
+
     // ---------------- noise measurement ----------------
     private static void Noise()
     {
@@ -338,6 +393,93 @@ static class Tests
         Check("each tablet keeps its own tuning", v1.Filter.MinCutoff == 3);
         var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"HighPriority\":true}");
         Check("old default high priority is not carried over", !old.HighPriority);
+    }
+
+    // ---------------- osu!'s monitor ----------------
+    private static void OsuDisplay()
+    {
+        var left = new MonitorInfo { Index = 2, Device = @"\\.\DISPLAY5", Width = 1920, Height = 1080, Primary = true };
+        var right = new MonitorInfo { Index = 3, Device = @"\\.\DISPLAY1", Left = 1920, Width = 1920, Height = 1080 };
+        var mapped = new DisplaySettings { Left = 0, Top = 0, Width = 1920, Height = 1080 };
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "Display = 1\r\nMouseSpeed = 1\r\n");
+            CheckItem Item(string device) => OsuConfig.Check(path, mapped, new[] { left, right }, device).Find(c => c.Label.Contains("所在的螢幕"));
+            Check("osu! closed: its monitor is not guessed from the cfg", Item(null) == null);
+            Check("osu! on the mapped monitor is fine", Item(left.Device) is { Level: CheckLevel.Ok });
+            Check("osu! on another monitor is reported", Item(right.Device) is { Level: CheckLevel.Bad } bad && bad.OsuMonitor == right);
+        }
+        finally { File.Delete(path); }
+    }
+
+    // ---------------- key bindings ----------------
+    private static void Keys()
+    {
+        // Same scan code, different key: only the extended flag tells them apart.
+        foreach (var (name, vk) in new (string, ushort)[] { ("Left", 0x25), ("Up", 0x26), ("Right", 0x27), ("Down", 0x28), ("Insert", 0x2D), ("Delete", 0x2E), ("Home", 0x24), ("End", 0x23), ("PageUp", 0x21), ("RightCtrl", 0xA3), ("RightAlt", 0xA5) })
+            Check($"{name} is sent as an extended key", Native.KeyCode(vk) is { Scan: > 0, Flag: Native.KEYEVENTF_EXTENDEDKEY });
+        foreach (var (name, vk) in new (string, ushort)[] { ("Z", 0x5A), ("X", 0x58), ("Space", 0x20), ("Numpad4", 0x64), ("LeftCtrl", 0xA2), ("LeftShift", 0xA0), ("F1", 0x70) })
+            Check($"{name} is sent as a normal key", Native.KeyCode(vk) is { Scan: > 0, Flag: 0 });
+        Check("own process elevation can be read", Native.IsElevated(Environment.ProcessId) != null);
+    }
+
+    // ---------------- osu!.db ----------------
+    private static void OsuDatabase()
+    {
+        // A generated file: names longer than one length byte, timing points and tags larger than the read buffer.
+        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bettertablet-test-" + Environment.ProcessId);
+        System.IO.Directory.CreateDirectory(dir);
+        try
+        {
+            const int Count = 400;
+            foreach (int version in new[] { 20191105, 20250108 }) // with entry sizes and double stars / without and float stars
+            {
+                using (var w = new System.IO.BinaryWriter(System.IO.File.Create(System.IO.Path.Combine(dir, "osu!.db"))))
+                {
+                    void Str(string s) { if (s == "") w.Write((byte)0); else { w.Write((byte)0x0b); w.Write(s); } }
+                    w.Write(version); w.Write(1); w.Write(true); w.Write(0L); Str("player"); w.Write(Count);
+                    for (int i = 0; i < Count; i++)
+                    {
+                        if (version < 20191106) w.Write(0);
+                        Str(i == 7 ? "" : "Artist " + i); Str("藝人"); Str("Title " + i + (i % 50 == 0 ? new string('x', 300) : "")); Str("曲名");
+                        Str("mapper"); Str(i % 2 == 0 ? "Insane" : "秒針"); Str("a.mp3"); Str("md5"); Str("a.osu");
+                        w.Write((byte)4); w.Write(new byte[6 + 8 + 16 + 8]);
+                        for (int mode = 0; mode < 4; mode++)
+                        {
+                            w.Write(2);
+                            foreach (int mods in new[] { 64, 0 })
+                            {
+                                w.Write((byte)8); w.Write(mods);
+                                float stars = mods != 0 ? 99 : mode + i / 100f;
+                                if (version < 20250107) { w.Write((byte)0x0d); w.Write((double)stars); } else { w.Write((byte)0x0c); w.Write(stars); }
+                            }
+                        }
+                        w.Write(new byte[12]);
+                        int points = i % 100 == 3 ? 9000 : i % 5;
+                        w.Write(points); w.Write(new byte[points * 17]);
+                        w.Write(new byte[12 + 4 + 2 + 4]); w.Write((byte)(i % 4));
+                        Str(""); Str(i % 90 == 1 ? new string('t', 70000) : "tags"); w.Write((short)0); Str("");
+                        w.Write(new byte[10]); Str("folder"); w.Write(new byte[8 + 5 + 4 + 1]);
+                    }
+                }
+
+                var all = OsuDb.Read(System.IO.Path.Combine(dir, "osu!.db")).ToList();
+                Check($"osu!.db {version}: all maps read", all.Count == Count);
+                Check($"osu!.db {version}: stars and mode", all.Select((e, i) => e.Mode == i % 4 && Math.Abs(e.Stars - (i % 4 + i / 100f)) < 1e-4).All(ok => ok));
+                Check($"osu!.db {version}: every map is found by its name", all.All(e => OsuDb.Find(dir, e.Key) == e));
+                Check($"osu!.db {version}: unknown map", OsuDb.Find(dir, "Artist 1 - Title 1 [Nope]") == null);
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                OsuDb.Find(dir, "nope");
+                long used = GC.GetAllocatedBytesForCurrentThread() - before;
+                Check($"osu!.db {version}: a lookup allocates only its buffer ({used / 1024} KB)", used < 100 * 1024);
+            }
+        }
+        finally
+        {
+            System.IO.Directory.Delete(dir, true);
+        }
     }
 
     // ---------------- screen edges and tablet area ----------------
