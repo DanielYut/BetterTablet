@@ -91,7 +91,9 @@ namespace BetterTablet.UI
 
         private void UpdateLiveMode()
         {
-            var want = _closed || !IsVisible || WindowState == WindowState.Minimized ? LiveMode.Off
+            bool shown = !_closed && IsVisible && WindowState != WindowState.Minimized;
+            _vm.TuneInfoVisible = _advanced && shown;
+            var want = !shown ? LiveMode.Off
                      : IsActive ? LiveMode.EveryFrame : LiveMode.Slow;
             if (want == _live) return;
             if (_live == LiveMode.EveryFrame) CompositionTarget.Rendering -= OnRendering;
@@ -136,6 +138,7 @@ namespace BetterTablet.UI
             AdvancedToggle.Content = on ? "完成" : "進階設定";
             MainPanel.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             AdvancedPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            UpdateLiveMode();
             if (on) OnStats();
         }
 
@@ -265,6 +268,18 @@ namespace BetterTablet.UI
         }
 
         private void LaunchOsu_Click(object sender, RoutedEventArgs e) => _host.LaunchOsu(quiet: false);
+
+        /// <summary>Enter applies a number box right away (otherwise it waits until the box loses focus).</summary>
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && e.OriginalSource is TextBox { IsReadOnly: false } box)
+            {
+                box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                box.SelectAll();
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
 
         private void KeyCapture(object sender, KeyEventArgs e)
         {
