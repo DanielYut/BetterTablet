@@ -48,7 +48,7 @@ namespace BetterTablet.Core
         /// <summary>Raised on the read thread when a tablet is connected (or null when it is lost).</summary>
         public event Action<TabletInfo> TabletChanged;
         private Binding _tip, _pen1, _pen2;
-        private int _vsX, _vsY, _vsW = 1, _vsH = 1;
+        private ScreenAxis _axisX = new(0, 1, 0, 1, false), _axisY = new(0, 1, 0, 1, false);
 
         // ---- pipeline state ----
         private bool _inRange;
@@ -204,7 +204,8 @@ namespace BetterTablet.Core
         private void RefreshVirtualScreenLocked()
         {
             var vs = Native.VirtualScreen();
-            _vsX = vs.X; _vsY = vs.Y; _vsW = Math.Max(1, vs.W); _vsH = Math.Max(1, vs.H);
+            _axisX = new ScreenAxis(vs.X, vs.W, _dispL, _dispW, _clip);
+            _axisY = new ScreenAxis(vs.Y, vs.H, _dispT, _dispH, _clip);
             _lastNx = _lastNy = -1;
         }
 
@@ -533,8 +534,7 @@ namespace BetterTablet.Core
             }
 
             double px = _dispL + u * _dispW, py = _dispT + v * _dispH;
-            int nx = (int)Math.Clamp(Math.Round((px - _vsX) * 65536.0 / _vsW), 0, 65535);
-            int ny = (int)Math.Clamp(Math.Round((py - _vsY) * 65536.0 / _vsH), 0, 65535);
+            int nx = _axisX.ToAbsolute(px), ny = _axisY.ToAbsolute(py);
             if ((nx == _lastNx && ny == _lastNy) || _pause)
                 return;
             _lastNx = nx; _lastNy = ny;

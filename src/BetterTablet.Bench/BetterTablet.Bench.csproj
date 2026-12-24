@@ -19,6 +19,7 @@
     <Compile Include="../BetterTablet/Core/TabletDevice.cs" Link="Core/TabletDevice.cs" />
     <Compile Include="../BetterTablet/Core/Hid.cs" Link="Core/Hid.cs" />
     <Compile Include="../BetterTablet/Core/Native.cs" Link="Core/Native.cs" />
+    <Compile Include="../BetterTablet/Core/ScreenMapping.cs" Link="Core/ScreenMapping.cs" />
     <Compile Include="../BetterTablet/Core/Log.cs" Link="Core/Log.cs" />
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <PackageReference Include="OpenTabletDriver.Configurations" Version="0.6.8.1" />

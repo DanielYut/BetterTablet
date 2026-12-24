@@ -17,6 +17,30 @@ namespace BetterTablet.Core
         public double X { get; set; } = 74.24324;
         public double Y { get; set; } = 36.5625;
         public double Rotation { get; set; }
+
+        public const double MinWidth = 5, MinHeight = 3;
+
+        /// <summary>
+        /// Size with exactly the aspect ratio <paramref name="ratio"/> (width / height), as close to
+        /// <paramref name="width"/> as the tablet allows: both sides shrink together, so the ratio always holds.
+        /// </summary>
+        public static (double Width, double Height) FitAspect(double width, double ratio, double maxWidth, double maxHeight)
+        {
+            double w = Math.Max(width, Math.Max(MinWidth, MinHeight * ratio));
+            w = Math.Min(w, Math.Min(maxWidth, maxHeight * ratio));
+            return (w, w / ratio);
+        }
+
+        /// <summary>Move the area back onto the tablet (its rotated bounding box); centred along a side it is too big for.</summary>
+        public void KeepOnTablet(double tabletWidth, double tabletHeight)
+        {
+            double rad = Rotation * Math.PI / 180, cos = Math.Abs(Math.Cos(rad)), sin = Math.Abs(Math.Sin(rad));
+            X = KeepInside(X, (Width * cos + Height * sin) / 2, tabletWidth);
+            Y = KeepInside(Y, (Width * sin + Height * cos) / 2, tabletHeight);
+        }
+
+        private static double KeepInside(double centre, double half, double size) =>
+            half * 2 >= size ? size / 2 : Math.Clamp(centre, half, size - half);
     }
 
     public sealed class DisplaySettings
@@ -134,7 +158,13 @@ namespace BetterTablet.Core
         public bool LockAspect { get; set; } = true;
         public bool Clip { get; set; } = true;
         public bool IgnoreOutsideArea { get; set; }
-        public bool HighPriority { get; set; } = true;
+        /// <summary>
+        /// High priority class for the whole process. Off by default: the input threads get their priority from MMCSS
+        /// either way, so this only lifts the UI and background threads above the game. Stored under a new name
+        /// because older versions saved "HighPriority": true for everyone.
+        /// </summary>
+        [JsonPropertyName("HighPriorityProcess")]
+        public bool HighPriority { get; set; }
         public bool MinimizeToTray { get; set; } = true;
         public bool LaunchOsuOnStart { get; set; }
         /// <summary>Show the tablet and feel as a Discord status (opt-in).</summary>

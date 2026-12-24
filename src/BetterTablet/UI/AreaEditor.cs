@@ -54,6 +54,7 @@ namespace BetterTablet.UI
         private enum Drag { None, Move, Resize }
         private Drag _drag;
         private Vector _grabOffset;
+        private Point _resizeCentre; // fixed while resizing: the area itself may be pushed back from the tablet's edge
 
         private string _areaText, _hintText;
         private FormattedText _areaLabel, _hintLabel;
@@ -166,11 +167,13 @@ namespace BetterTablet.UI
         }
 
         // ---------------- interaction ----------------
-        private Point ToAreaLocal(Point mm)
+        private Point ToAreaLocal(Point mm) => ToAreaLocal(mm, new Point(Vm.S.Area.X, Vm.S.Area.Y));
+
+        private Point ToAreaLocal(Point mm, Point centre)
         {
             var a = Vm.S.Area;
             double rad = -a.Rotation * Math.PI / 180;
-            double dx = mm.X - a.X, dy = mm.Y - a.Y;
+            double dx = mm.X - centre.X, dy = mm.Y - centre.Y;
             return new Point(dx * Math.Cos(rad) - dy * Math.Sin(rad), dx * Math.Sin(rad) + dy * Math.Cos(rad));
         }
 
@@ -182,7 +185,10 @@ namespace BetterTablet.UI
             var a = Vm.S.Area;
             double handleTol = 10 / Fit().k;
             if (Math.Abs(local.X - a.Width / 2) < handleTol && Math.Abs(local.Y - a.Height / 2) < handleTol)
+            {
                 _drag = Drag.Resize;
+                _resizeCentre = new Point(a.X, a.Y);
+            }
             else if (Math.Abs(local.X) <= a.Width / 2 && Math.Abs(local.Y) <= a.Height / 2)
             {
                 _drag = Drag.Move;
@@ -215,12 +221,11 @@ namespace BetterTablet.UI
             }
             else
             {
-                var local = ToAreaLocal(mm);
-                double w = Math.Clamp(Math.Abs(local.X) * 2, 5, TabletW);
-                double h = Math.Clamp(Math.Abs(local.Y) * 2, 3, TabletH);
-                if (Vm.LockAspect)
-                    h = Math.Clamp(w * Vm.S.Display.Height / Vm.S.Display.Width, 3, TabletH);
-                Vm.SetArea(a.X, a.Y, Math.Round(w, 2), Math.Round(h, 3));
+                var local = ToAreaLocal(mm, _resizeCentre);
+                double w = Math.Clamp(Math.Abs(local.X) * 2, AreaSettings.MinWidth, TabletW);
+                double h = Math.Clamp(Math.Abs(local.Y) * 2, AreaSettings.MinHeight, TabletH);
+                if (Vm.LockAspect) (w, h) = Vm.FitAspect(w);
+                Vm.SetArea(_resizeCentre.X, _resizeCentre.Y, Math.Round(w, 3), Math.Round(h, 3));
             }
         }
 

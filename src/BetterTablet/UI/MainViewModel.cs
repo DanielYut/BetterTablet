@@ -237,8 +237,25 @@ namespace BetterTablet.UI
             RefreshTuneInfo();
         }
 
+        /// <summary>
+        /// The advanced page is on screen. Only then are its texts kept up to date: they need filter simulations,
+        /// which would otherwise run in the tray while playing.
+        /// </summary>
+        public bool TuneInfoVisible
+        {
+            get => _tuneInfoVisible;
+            set
+            {
+                if (value == _tuneInfoVisible) return;
+                _tuneInfoVisible = value;
+                RefreshTuneInfo();
+            }
+        }
+        private bool _tuneInfoVisible;
+
         private void RefreshTuneInfo()
         {
+            if (!_tuneInfoVisible) return;
             var t = Tablet;
             var p = S.ActiveProfile;
             SetInfo(nameof(TuneTablet), t != null
@@ -361,6 +378,9 @@ namespace BetterTablet.UI
         {
             if (S.Filter.AutoTuned) _retunePending = true;
             _tuneInfoDirty = true;
+            S.Area.KeepOnTablet(TabletWidthMm, TabletHeightMm);
+            // One value can move the others (aspect ratio, tablet edges).
+            Notify(nameof(AreaX)); Notify(nameof(AreaY)); Notify(nameof(AreaWidth)); Notify(nameof(AreaHeight));
             Changed(name);
             AreaChanged?.Invoke();
         }
@@ -370,10 +390,9 @@ namespace BetterTablet.UI
             get => R(S.Area.Width);
             set
             {
-                value = Math.Clamp(value, 5, TabletWidthMm);
-                S.Area.Width = value;
-                if (LockAspect) S.Area.Height = Math.Clamp(value * S.Display.Height / S.Display.Width, 3, TabletHeightMm);
-                Notify(nameof(AreaHeight)); AreaEdited();
+                if (LockAspect) (S.Area.Width, S.Area.Height) = FitAspect(value);
+                else S.Area.Width = Math.Clamp(value, AreaSettings.MinWidth, TabletWidthMm);
+                AreaEdited();
             }
         }
         public double AreaHeight
@@ -381,21 +400,24 @@ namespace BetterTablet.UI
             get => R(S.Area.Height);
             set
             {
-                value = Math.Clamp(value, 3, TabletHeightMm);
-                S.Area.Height = value;
-                if (LockAspect) S.Area.Width = Math.Clamp(value * S.Display.Width / S.Display.Height, 5, TabletWidthMm);
-                Notify(nameof(AreaWidth)); AreaEdited();
+                if (LockAspect) (S.Area.Width, S.Area.Height) = FitAspect(value * S.Display.Width / S.Display.Height);
+                else S.Area.Height = Math.Clamp(value, AreaSettings.MinHeight, TabletHeightMm);
+                AreaEdited();
             }
         }
-        public double AreaX { get => R(S.Area.X); set { S.Area.X = Math.Clamp(value, 0, TabletWidthMm); AreaEdited(); } }
-        public double AreaY { get => R(S.Area.Y); set { S.Area.Y = Math.Clamp(value, 0, TabletHeightMm); AreaEdited(); } }
+
+        /// <summary>The display's aspect ratio at about this width, within the tablet.</summary>
+        public (double Width, double Height) FitAspect(double width) =>
+            AreaSettings.FitAspect(width, S.Display.Width / S.Display.Height, TabletWidthMm, TabletHeightMm);
+
+        public double AreaX { get => R(S.Area.X); set { S.Area.X = value; AreaEdited(); } }
+        public double AreaY { get => R(S.Area.Y); set { S.Area.Y = value; AreaEdited(); } }
         public double AreaRotation { get => R(S.Area.Rotation, 1); set { S.Area.Rotation = ((value % 360) + 360) % 360; AreaEdited(); } }
 
         /// <summary>Set the whole area at once (used by the drag editor).</summary>
         public void SetArea(double x, double y, double w, double h)
         {
             S.Area.X = x; S.Area.Y = y; S.Area.Width = w; S.Area.Height = h;
-            Notify(nameof(AreaX)); Notify(nameof(AreaY)); Notify(nameof(AreaWidth)); Notify(nameof(AreaHeight));
             AreaEdited(nameof(AreaX));
         }
 
@@ -432,10 +454,26 @@ namespace BetterTablet.UI
             KeepAspect();
         }
 
+        private readonly record struct AreaRect(double X, double Y, double Width, double Height);
+        private AreaRect AreaNow => new(S.Area.X, S.Area.Y, S.Area.Width, S.Area.Height);
+        private (AreaSettings Area, AreaRect Before, AreaRect After)? _displayFit;
+
+        /// <summary>
+        /// Match the area to the display's shape. A portrait monitor may need a smaller, moved area: going back to the
+        /// previous monitor starts from the original one again, unless the area was edited in between.
+        /// </summary>
         private void KeepAspect()
         {
-            if (LockAspect) AreaWidth = S.Area.Width;
-            else AreaEdited(nameof(AreaWidth));
+            if (!LockAspect) { AreaEdited(nameof(AreaWidth)); return; }
+            var a = S.Area;
+            var before = AreaNow;
+            if (_displayFit is { } fit && ReferenceEquals(fit.Area, a) && fit.After == before)
+            {
+                before = fit.Before;
+                a.X = before.X; a.Y = before.Y;
+            }
+            AreaWidth = before.Width;
+            _displayFit = (a, before, AreaNow);
         }
 
         // =====================================================================================

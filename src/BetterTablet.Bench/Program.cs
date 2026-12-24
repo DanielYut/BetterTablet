@@ -92,6 +92,7 @@ static class Tests
         Noise();
         Tuning();
         Profiles();
+        Mapping();
         Console.WriteLine(_fail == 0 ? "自我測試：全部通過" : $"自我測試：{_fail} 項失敗");
         return _fail;
     }
@@ -335,6 +336,41 @@ static class Tests
         Check("switch back restores tuning", v1.Filter.MinCutoff == 7 && v1.Area.Width == 50);
         v1.SwitchTablet(big);
         Check("each tablet keeps its own tuning", v1.Filter.MinCutoff == 3);
+        var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"HighPriority\":true}");
+        Check("old default high priority is not carried over", !old.HighPriority);
+    }
+
+    // ---------------- screen edges and tablet area ----------------
+    private static void Mapping()
+    {
+        // The pixel Windows puts the cursor on must be the display's own first / last one, on any monitor arrangement.
+        foreach (var (origin, size, start, length) in new[] { (-1080, 4920, 0, 1920), (-1080, 4920, 1920, 1920), (-1080, 4920, -1080, 1080), (0, 1920, 0, 1920), (-839, 1920, 0, 1080), (0, 4486, 1920, 2566) })
+        {
+            var axis = new ScreenAxis(origin, size, start, length, true);
+            int Pixel(double px) => (int)Math.Floor(axis.ToAbsolute(px) * (double)size / 65536) + origin;
+            Check($"left edge stays on display {start}+{length} (got {Pixel(start)})", Pixel(start) == start && Pixel(start - 500) == start);
+            Check($"right edge stays on display {start}+{length} (got {Pixel(start + length)})", Pixel(start + length) == start + length - 1 && Pixel(start + length + 500) == start + length - 1);
+        }
+        var free = new ScreenAxis(-1080, 4920, 0, 1920, false);
+        Check("without clipping the cursor may leave the display", free.ToAbsolute(2500) > free.ToAbsolute(1920));
+
+        foreach (var ratio in new[] { 16.0 / 9, 9.0 / 16, 1, 21.0 / 9 })
+            foreach (var width in new[] { 1.0, 20, 58.3333, 500 })
+            {
+                var (w, h) = AreaSettings.FitAspect(width, ratio, 152, 95);
+                Check($"aspect {ratio:F2} at {width} mm holds and fits ({w:F2}x{h:F2})", Math.Abs(w / h - ratio) < 1e-9 && w <= 152 + 1e-9 && h <= 95 + 1e-9 && w >= 5 - 1e-9 && h >= 3 - 1e-9);
+            }
+        Check("a size that fits is not changed", AreaSettings.FitAspect(58.3333, 16.0 / 9, 152, 95).Width == 58.3333);
+
+        var a = new AreaSettings { Width = 60, Height = 30, X = 0, Y = 200 };
+        a.KeepOnTablet(152, 95);
+        Check("area moved back onto the tablet", a.X == 30 && a.Y == 80);
+        a = new AreaSettings { Width = 60, Height = 30, X = 0, Y = 0, Rotation = 90 };
+        a.KeepOnTablet(152, 95);
+        Check("rotated area uses its rotated size", Math.Abs(a.X - 15) < 1e-9 && Math.Abs(a.Y - 30) < 1e-9);
+        a = new AreaSettings();
+        a.KeepOnTablet(152, 95);
+        Check("area inside the tablet is not moved", a.X == 74.24324 && a.Y == 36.5625);
     }
 }
 

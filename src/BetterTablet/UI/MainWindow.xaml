@@ -477,7 +477,8 @@
                             </UniformGrid>
                             <CheckBox Content="游標限制在範圍內" IsChecked="{Binding Clip}"/>
                             <CheckBox Content="筆在範圍外時不動作" IsChecked="{Binding IgnoreOutside}"/>
-                            <CheckBox Content="高優先順序執行" IsChecked="{Binding HighPriority}"/>
+                            <CheckBox Content="高優先順序執行" IsChecked="{Binding HighPriority}"
+                                      ToolTip="通常不用開：讀板子的執行緒本來就是高優先。開啟後介面與背景工作也會優先於 osu!"/>
                             <CheckBox Content="關閉視窗時縮到系統匣" IsChecked="{Binding MinimizeToTray}"/>
                             <WrapPanel Margin="0,8,0,0">
                                 <Button Content="重新偵測板子" Style="{StaticResource Pill}" Click="Redetect_Click" Margin="0,0,6,4"
