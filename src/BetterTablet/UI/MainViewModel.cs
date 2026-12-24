@@ -213,7 +213,7 @@ namespace BetterTablet.UI
             RefreshTuneInfo();
         }
 
-        /// <summary>Called twice a second with the engine's measurements.</summary>
+        /// <summary>Called regularly (twice a second while the window is open) with the engine's measurements.</summary>
         public void UpdateMeasurement(TabletMeasurement m)
         {
             _measure = m;

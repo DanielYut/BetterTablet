@@ -245,15 +245,20 @@ namespace BetterTablet.Core
         private void ReadLoop()
         {
             var mm = Native.SetupLatencyCriticalThread();
+            int searches = 0;
             try
             {
                 while (_running)
                 {
                     if (_device == null && !Connect())
                     {
-                        _devicesChanged.WaitOne(1000); // plugged in -> reconnect immediately, otherwise retry every second
+                        // Plugged in -> reconnect immediately. Otherwise retry every second, and after a while only every
+                        // 5 s: each try lists every process. While OTD holds the tablet, keep looking for it to close.
+                        bool often = Status == EngineStatus.BlockedByOtd || ++searches < 15;
+                        if (_devicesChanged.WaitOne(often ? 1000 : 5000)) searches = 0;
                         continue;
                     }
+                    searches = 0;
 
                     try
                     {
@@ -459,7 +464,7 @@ namespace BetterTablet.Core
                     // Pen away or upsampling off: sleep instead of waking 1000x/s (saves battery, frees the CPU).
                     if (!_upsampleWake.IsSet)
                     {
-                        _upsampleWake.Wait(250);
+                        _upsampleWake.Wait(5000); // set when the pen arrives and on exit
                         continue;
                     }
 

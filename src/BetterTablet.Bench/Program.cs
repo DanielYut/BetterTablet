@@ -89,6 +89,7 @@ static class Tests
         Database();
         Parsing();
         Core();
+        Motion();
         Noise();
         Tuning();
         Profiles();
@@ -238,6 +239,56 @@ static class Tests
             core.ResetAll();
             Check($"period {period} full reset forgets the period", !core.PeriodLearned && core.SamplePeriodMs == core.InitialPeriodMs);
         }
+    }
+
+    // ---------------- motion model ----------------
+    private static void Motion()
+    {
+        // Clean samples of a circle: between reports and with prediction the output must stay close to the real path,
+        // and catching up the velocity's age must be what makes it so.
+        const double Period = 7.5, Radius = 30, Turn = 400;
+        double Error(float turnCatchUp)
+        {
+            var core = new LowLatencyCore { StabilizerEnabled = false, PredictionMs = 5, PredictionMaxMm = 10, TurnCatchUp = turnCatchUp };
+            Vector2 At(double t) => new((float)(Radius * Math.Cos(t / Turn * 2 * Math.PI)), (float)(Radius * Math.Sin(t / Turn * 2 * Math.PI)));
+            double worst = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                double t = i * Period;
+                core.Push(At(t), t);
+                for (int k = 0; k < 7 && i > 50; k++)
+                    worst = Math.Max(worst, (core.Output(t + k) - At(t + k + 5)).Length());
+            }
+            return worst;
+        }
+        double with = Error(1), without = Error(0);
+        Check($"circle followed closely ({with:F3} mm, without catch-up {without:F3} mm)", with < 0.1 && with < without / 3);
+
+        // A pen that does not move at all (identical reports), then moves: always a finite position.
+        var idle = new LowLatencyCore();
+        bool finite = true;
+        for (int i = 0; i < 60; i++)
+        {
+            idle.Push(new Vector2(i < 40 ? 20 : 20 + (i - 40) * 0.5f, 10), i * Period);
+            var o = idle.Output(i * Period + 3);
+            finite &= float.IsFinite(o.X) && float.IsFinite(o.Y);
+        }
+        Check("identical reports keep the output finite", finite);
+
+        // Braking to a stop: the output must not end up beyond the stop by more than it did without the catch-up.
+        double Overshoot(float brakeCatchUp)
+        {
+            var core = new LowLatencyCore { StabilizerEnabled = false, PredictionMs = 5, PredictionMaxMm = 10, BrakeCatchUp = brakeCatchUp };
+            double worst = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                double t = i * Period, u = Math.Min(t / 130, 1);
+                core.Push(new Vector2((float)(40 * u * u * u * (10 - 15 * u + 6 * u * u)), 0), t);
+                for (int k = 0; k < 7; k++) worst = Math.Max(worst, core.Output(t + k).X - 40);
+            }
+            return worst;
+        }
+        Check($"braking overshoots no more ({Overshoot(0.5f):F3} mm, before {Overshoot(0):F3} mm)", Overshoot(0.5f) <= Overshoot(0) + 1e-4);
     }
 
     // ---------------- noise measurement ----------------

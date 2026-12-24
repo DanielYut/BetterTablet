@@ -254,7 +254,15 @@ namespace BetterTablet.UI
             DisplayMapControl.InvalidateVisual();
         }
 
-        private void CloseOtd_Click(object sender, RoutedEventArgs e)
+        private async void CloseOtd_Click(object sender, RoutedEventArgs e)
+        {
+            ShowToast("正在關閉 OpenTabletDriver…");
+            await Task.Run(CloseOtd); // waits for it to exit
+            _engine.Redetect();
+            ShowToast("已關閉 OpenTabletDriver，正在接管板子…");
+        }
+
+        private static void CloseOtd()
         {
             foreach (var name in new[] { "OpenTabletDriver.UX.Wpf", "OpenTabletDriver.Daemon", "OpenTabletDriver.Console" })
             {
@@ -264,7 +272,6 @@ namespace BetterTablet.UI
                     p.Dispose();
                 }
             }
-            ShowToast("已關閉 OpenTabletDriver，正在接管板子…");
         }
 
         private void LaunchOsu_Click(object sender, RoutedEventArgs e) => _host.LaunchOsu(quiet: false);

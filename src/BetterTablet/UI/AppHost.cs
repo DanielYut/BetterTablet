@@ -20,6 +20,7 @@ namespace BetterTablet.UI
 
         private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
         private readonly DispatcherTimer _measureTimer;
+        private static readonly TimeSpan MeasureInTray = TimeSpan.FromSeconds(2), MeasureInWindow = TimeSpan.FromMilliseconds(500);
         private MainWindow _window;
         private TrayIcon _tray;
         private readonly DiscordPresence _discord;
@@ -48,7 +49,7 @@ namespace BetterTablet.UI
             Engine.Start();
 
             // Measurements keep feeding auto-tuning whether or not the window is open.
-            _measureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _measureTimer = new DispatcherTimer { Interval = MeasureInTray };
             _measureTimer.Tick += (_, _) =>
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
@@ -82,6 +83,7 @@ namespace BetterTablet.UI
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 _window = new MainWindow(this);
                 _window.Closed += (_, _) => OnWindowClosed();
+                _measureTimer.Interval = MeasureInWindow;
             }
             _window.Show();
             if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
@@ -96,6 +98,7 @@ namespace BetterTablet.UI
         {
             _window = null;
             if (_exiting) return;
+            _measureTimer.Interval = MeasureInTray;
             if (!Vm.S.TrayHintShown)
             {
                 Vm.S.TrayHintShown = true;

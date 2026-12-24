@@ -41,6 +41,13 @@ namespace BetterTablet.Core
         /// <summary>How much of the measured curvature to apply when extrapolating (0..1).</summary>
         public float CurveGain = 1f;
 
+        /// <summary>
+        /// The measured velocity is the average since the previous report, so it is half a sample period old. These say
+        /// how much of that age to make up for with the measured acceleration (0..1): sideways (the turn made since)
+        /// and along the path while braking. Braking uses half: all of it falls short when little prediction is used.
+        /// </summary>
+        public float TurnCatchUp = 1f, BrakeCatchUp = 0.5f;
+
         /// <summary>Speed (mm/ms) below which motion is treated as noise/tremor and extrapolation fades out (0.02 = 20 mm/s).</summary>
         public float NoiseSpeed = 0.02f;
         /// <summary>Gap after which the pen is treated as freshly entering range.</summary>
@@ -61,6 +68,7 @@ namespace BetterTablet.Core
         // ---------------- motion state ----------------
         private bool _hasState, _hasVelocity;
         private Vector2 _filtered, _speedEst, _velocity, _lastVel, _accel;
+        private float _velocityAge; // ms: half the time the latest velocity was measured over
 
         public bool HasState => _hasState;
         /// <summary>The tablet's report period has been measured (not just the initial guess).</summary>
@@ -168,6 +176,7 @@ namespace BetterTablet.Core
             }
 
             // ---- 3. motion model ----
+            _velocityAge = dt * 0.5f;
             Vector2 newVel = (_filtered - prevFiltered) / dt;
             float speed = newVel.Length();
             if (speed < NoiseSpeed)
@@ -181,10 +190,18 @@ namespace BetterTablet.Core
             _lastVel = newVel;
             _hasVelocity = true;
 
-            if (Vector2.Dot(newVel, _velocity) < 0f || newVel.LengthSquared() < _velocity.LengthSquared())
+            float now = newVel.Length(), was = _velocity.Length();
+            if (now <= was || now < 1e-9f || Vector2.Dot(newVel, _velocity) < 0f)
+            {
                 _velocity = newVel; // reversing or slowing down: follow instantly, never carry stale momentum
+            }
             else
-                _velocity += (newVel - _velocity) * Math.Clamp(PredictionResponse, 0.01f, 1f);
+            {
+                // Speeding up: only the speed follows gradually. The direction is always the newest one, or the
+                // prediction would cut every curve.
+                float eased = was + (now - was) * Math.Clamp(PredictionResponse, 0.01f, 1f);
+                _velocity = newVel * (eased / now);
+            }
         }
 
         /// <summary>Cursor position (mm) to show at time <paramref name="nowMs"/>.</summary>
@@ -230,6 +247,7 @@ namespace BetterTablet.Core
             if (along < 0f)
             {
                 float decel = -along;
+                s = MathF.Max(0f, s - decel * _velocityAge * BrakeCatchUp); // it kept braking since that velocity
                 float tt = MathF.Min(t, s / decel);
                 dist = s * tt - 0.5f * decel * tt * tt;
             }
@@ -240,7 +258,7 @@ namespace BetterTablet.Core
 
             // Curvature: bend the path toward the side the pen is turning (circles, sliders).
             Vector2 perp = _accel - dir * along;
-            Vector2 bend = perp * (0.5f * t * t * CurveGain);
+            Vector2 bend = perp * ((0.5f * t + _velocityAge * TurnCatchUp) * t * CurveGain);
             float bendLen = bend.Length();
             float bendMax = dist * 0.5f; // a bend can never exceed half the travel: keeps noise harmless
             if (bendLen > bendMax && bendLen > 0f)
