@@ -8,6 +8,9 @@ namespace BetterTablet.Core
     /// Pure math core (no OS dependencies) so it can be simulated and benchmarked.
     /// Positions are in millimetres; times are absolute milliseconds from one monotonic clock.
     ///
+    /// No AggressiveOptimization here or in the engine: it discards the precompiled code, so the first pen report had
+    /// to wait 3-4 ms for the JIT, and it turns profile-guided optimization off.
+    ///
     /// Pipeline per report:
     ///   1. Sample clock: recover the tablet's own steady sample timing from jittery USB/OS arrival times.
     ///   2. One Euro stabilizer: steady when still, near-zero lag when moving.
@@ -47,6 +50,9 @@ namespace BetterTablet.Core
         /// and along the path while braking. Braking uses half: all of it falls short when little prediction is used.
         /// </summary>
         public float TurnCatchUp = 1f, BrakeCatchUp = 0.5f;
+
+        /// <summary>Speed (mm/ms) where the turn catch-up is at half strength: when slower, the measured turn is mostly noise.</summary>
+        public float TurnCatchUpSpeed = 0.06f;
 
         /// <summary>Speed (mm/ms) below which motion is treated as noise/tremor and extrapolation fades out (0.02 = 20 mm/s).</summary>
         public float NoiseSpeed = 0.02f;
@@ -93,7 +99,6 @@ namespace BetterTablet.Core
             _dropped = 0;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public void Push(Vector2 raw, double arrivalMs)
         {
             if (!IsFinite(raw))
@@ -205,7 +210,6 @@ namespace BetterTablet.Core
         }
 
         /// <summary>Cursor position (mm) to show at time <paramref name="nowMs"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         public Vector2 Output(double nowMs)
         {
             if (!_hasState)
@@ -230,7 +234,6 @@ namespace BetterTablet.Core
         }
 
         /// <summary>Expected travel over the next <paramref name="t"/> ms.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private Vector2 Displacement(float t)
         {
             Vector2 v = _velocity;
@@ -258,7 +261,9 @@ namespace BetterTablet.Core
 
             // Curvature: bend the path toward the side the pen is turning (circles, sliders).
             Vector2 perp = _accel - dir * along;
-            Vector2 bend = perp * ((0.5f * t + _velocityAge * TurnCatchUp) * t * CurveGain);
+            float v2 = v.LengthSquared();
+            float catchUp = TurnCatchUp * v2 / (v2 + TurnCatchUpSpeed * TurnCatchUpSpeed);
+            Vector2 bend = perp * ((0.5f * t + _velocityAge * catchUp) * t * CurveGain);
             float bendLen = bend.Length();
             float bendMax = dist * 0.5f; // a bend can never exceed half the travel: keeps noise harmless
             if (bendLen > bendMax && bendLen > 0f)

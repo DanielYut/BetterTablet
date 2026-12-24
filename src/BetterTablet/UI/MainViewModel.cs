@@ -597,9 +597,27 @@ namespace BetterTablet.UI
             return true;
         }
 
+        private bool _osuBlocksInput;
+
+        /// <summary>osu! runs as administrator and we do not (checked off the UI thread). Returns true when it changed.</summary>
+        public bool SetOsuBlocksInput(bool blocks)
+        {
+            if (blocks == _osuBlocksInput) return false;
+            _osuBlocksInput = blocks;
+            if (blocks) Log.Write("osu! 以系統管理員身分執行：Windows 會擋掉送給它的游標與按鍵");
+            return true;
+        }
+
         public void RefreshPcChecks()
         {
             var list = new List<CheckItem>();
+            if (_osuBlocksInput)
+                list.Add(new CheckItem
+                {
+                    Label = "osu! 以系統管理員身分執行",
+                    Value = "Windows 會擋掉送給它的游標與點擊：請關掉 osu!，改用一般方式開啟（或也用系統管理員身分執行 BetterTablet）",
+                    Level = CheckLevel.Bad,
+                });
             if (_conflicts.Count > 0)
                 list.Add(new CheckItem
                 {

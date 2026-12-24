@@ -274,7 +274,11 @@ namespace BetterTablet.Core
         {
             Directory.CreateDirectory(Folder);
             var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+            using (var file = File.Create(tmp))
+            {
+                file.Write(JsonSerializer.SerializeToUtf8Bytes(this, Json));
+                file.Flush(flushToDisk: true); // on disk before it replaces the old file: a power cut leaves one or the other
+            }
             File.Move(tmp, FilePath, true);
         }
 

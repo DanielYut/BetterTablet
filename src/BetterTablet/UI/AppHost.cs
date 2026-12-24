@@ -53,7 +53,7 @@ namespace BetterTablet.UI
             _measureTimer.Tick += (_, _) =>
             {
                 Vm.UpdateMeasurement(Engine.GetMeasurement());
-                if (_tray != null) _tray.Text = "BetterTablet - " + Engine.StatusText;
+                if (_tray != null) _tray.Text = "BetterTablet - " + (Engine.PauseOutput ? "游標輸出已暫停" : Engine.StatusText);
                 UpdateDiscord();
             };
             _measureTimer.Start();

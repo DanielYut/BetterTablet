@@ -184,16 +184,29 @@
             </StackPanel>
         </Grid>
 
-        <!-- OpenTabletDriver is holding the tablet -->
-        <Border x:Name="OtdBanner" Grid.Row="1" Visibility="Collapsed" Background="#3A1F2C" BorderBrush="{StaticResource Accent}" BorderThickness="1"
-                CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
-            <Grid>
-                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,170,0">
-                    <Run Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/><Run Text="　兩個驅動同時讀板子會讓游標亂跳" Foreground="{StaticResource Sub}"/>
-                </TextBlock>
-                <Button Content="關閉 OTD 並接管" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="CloseOtd_Click"/>
-            </Grid>
-        </Border>
+        <StackPanel Grid.Row="1">
+            <!-- OpenTabletDriver is holding the tablet -->
+            <Border x:Name="OtdBanner" Visibility="Collapsed" Background="#3A1F2C" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
+                <Grid>
+                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,170,0">
+                        <Run Text="OpenTabletDriver 正在執行" FontWeight="SemiBold"/><Run Text="　兩個驅動同時讀板子會讓游標亂跳" Foreground="{StaticResource Sub}"/>
+                    </TextBlock>
+                    <Button Content="關閉 OTD 並接管" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="CloseOtd_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- Paused from the tray menu: otherwise it looks as if the driver were broken -->
+            <Border x:Name="PauseBanner" Visibility="Collapsed" Background="{StaticResource Card2}" BorderBrush="{StaticResource Accent2}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,8" Margin="0,0,0,10">
+                <Grid>
+                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,120,0">
+                        <Run Text="游標輸出已暫停" FontWeight="SemiBold"/><Run Text="　筆不會移動游標，也不會點擊" Foreground="{StaticResource Sub}"/>
+                    </TextBlock>
+                    <Button Content="恢復輸出" Style="{StaticResource AccentButton}" HorizontalAlignment="Right" Click="Resume_Click"/>
+                </Grid>
+            </Border>
+        </StackPanel>
 
         <!-- Only real problems (red items) -->
         <Border Grid.Row="2" Visibility="{Binding HasIssues, Converter={StaticResource BoolVis}}" Background="#3A1F2C" BorderBrush="{StaticResource Accent}"

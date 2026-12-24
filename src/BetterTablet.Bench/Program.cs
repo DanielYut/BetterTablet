@@ -95,6 +95,7 @@ static class Tests
         Profiles();
         Mapping();
         OsuDatabase();
+        Keys();
         Console.WriteLine(_fail == 0 ? "自我測試：全部通過" : $"自我測試：{_fail} 項失敗");
         return _fail;
     }
@@ -390,6 +391,17 @@ static class Tests
         Check("each tablet keeps its own tuning", v1.Filter.MinCutoff == 3);
         var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"HighPriority\":true}");
         Check("old default high priority is not carried over", !old.HighPriority);
+    }
+
+    // ---------------- key bindings ----------------
+    private static void Keys()
+    {
+        // Same scan code, different key: only the extended flag tells them apart.
+        foreach (var (name, vk) in new (string, ushort)[] { ("Left", 0x25), ("Up", 0x26), ("Right", 0x27), ("Down", 0x28), ("Insert", 0x2D), ("Delete", 0x2E), ("Home", 0x24), ("End", 0x23), ("PageUp", 0x21), ("RightCtrl", 0xA3), ("RightAlt", 0xA5) })
+            Check($"{name} is sent as an extended key", Native.KeyCode(vk) is { Scan: > 0, Flag: Native.KEYEVENTF_EXTENDEDKEY });
+        foreach (var (name, vk) in new (string, ushort)[] { ("Z", 0x5A), ("X", 0x58), ("Space", 0x20), ("Numpad4", 0x64), ("LeftCtrl", 0xA2), ("LeftShift", 0xA0), ("F1", 0x70) })
+            Check($"{name} is sent as a normal key", Native.KeyCode(vk) is { Scan: > 0, Flag: 0 });
+        Check("own process elevation can be read", Native.IsElevated(Environment.ProcessId) != null);
     }
 
     // ---------------- osu!.db ----------------

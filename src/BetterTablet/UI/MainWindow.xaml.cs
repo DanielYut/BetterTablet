@@ -163,6 +163,7 @@ namespace BetterTablet.UI
                 _ => Brushes.Orange,
             };
             OtdBanner.Visibility = _engine.Status == EngineStatus.BlockedByOtd ? Visibility.Visible : Visibility.Collapsed;
+            PauseBanner.Visibility = _engine.PauseOutput ? Visibility.Visible : Visibility.Collapsed;
 
             if (_advanced)
             {
@@ -193,11 +194,11 @@ namespace BetterTablet.UI
             _scanningDrivers = true;
             try
             {
-                var found = await Task.Run(DriverConflicts.FindRunning);
-                if (_vm.SetDriverConflicts(found))
+                var (found, blocked) = await Task.Run(() => (DriverConflicts.FindRunning(), OsuConfig.BlocksOurInput()));
+                if (_vm.SetDriverConflicts(found) | _vm.SetOsuBlocksInput(blocked))
                     _vm.RefreshPcChecks();
             }
-            catch (Exception ex) { Log.Write("掃描其他驅動失敗：" + ex.Message); }
+            catch (Exception ex) { Log.Write("掃描其他程式失敗：" + ex.Message); }
             finally { _scanningDrivers = false; }
         }
 
@@ -211,6 +212,12 @@ namespace BetterTablet.UI
 
         // ---------------- buttons ----------------
         private void Preset_Click(object sender, RoutedEventArgs e) => _vm.ApplyPreset((string)((FrameworkElement)sender).Tag);
+
+        private void Resume_Click(object sender, RoutedEventArgs e)
+        {
+            _engine.PauseOutput = false;
+            PauseBanner.Visibility = Visibility.Collapsed;
+        }
 
         private void Redetect_Click(object sender, RoutedEventArgs e)
         {

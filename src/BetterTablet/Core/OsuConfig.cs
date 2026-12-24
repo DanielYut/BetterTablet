@@ -35,6 +35,20 @@ namespace BetterTablet.Core
             return p.Length > 0;
         }
 
+        /// <summary>
+        /// osu! runs as administrator and BetterTablet does not: Windows then silently drops everything we send to it.
+        /// </summary>
+        public static bool BlocksOurInput()
+        {
+            bool blocked = false;
+            foreach (var p in Process.GetProcessesByName("osu!"))
+            {
+                blocked |= Native.IsElevated(p.Id) == true;
+                p.Dispose();
+            }
+            return blocked && Native.IsElevated(Environment.ProcessId) == false;
+        }
+
         private static Process s_osu;
 
         /// <summary>
